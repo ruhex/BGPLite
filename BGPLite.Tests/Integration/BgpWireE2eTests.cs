@@ -267,7 +267,9 @@ public sealed class BgpWireE2eTests
         // RFC 6793 §4.1: 4-byte ASN rides the capability; the OPEN My AS field carries AS_TRANS.
         using var client = new BgpTestClient(4200000000, routerId: 0x0A000001);
         await client.ConnectAndEstablishAsync(stand.Server.BgpPort);
-        Assert.Equal(BgpTestClient.AsTrans, client.OpenAsn);
+        Assert.NotNull(client.SentOpen);
+        Assert.Equal(BgpTestClient.AsTrans, client.SentOpen!.Asn);
+        Assert.Equal(4200000000u, CapabilityHelper.GetRemoteAsn(client.SentOpen));
         var dump = await client.CollectDumpAsync();
 
         Assert.Contains(Announced(dump), r => r.Prefix == "17.253.14.0/24");

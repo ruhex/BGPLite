@@ -34,6 +34,7 @@ public sealed class BgpTestClient : IDisposable
     /// <summary>Value placed in the OPEN My AS field: the ASN itself when 2-byte, AS_TRANS (RFC 6793 §4.1) otherwise.</summary>
     public ushort OpenAsn { get; }
 
+    public BgpOpenMessage? SentOpen { get; private set; }
     public BgpOpenMessage? ServerOpen { get; private set; }
     public bool Established { get; private set; }
     public bool SocketClosed { get; private set; }
@@ -77,6 +78,7 @@ public sealed class BgpTestClient : IDisposable
                 MultiprotocolIpv4Unicast: false,
                 MultiprotocolIpv6Unicast: Options.MpV6Unicast,
                 RouteRefresh: Options.RouteRefresh));
+        SentOpen = open;
         Send(open);
 
         var received = await ReadMessageAsync(ct);

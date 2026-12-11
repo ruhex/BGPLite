@@ -456,8 +456,11 @@ public sealed class BgpSession : IBgpSessionHandler, IDisposable
             if (lockAcquired)
             {
                 try { _advertisedPrefixesLock.Release(); }
-                catch (ObjectDisposedException) { }
-                catch (SemaphoreFullException) { }
+                catch (ObjectDisposedException) { /* expected when Dispose races with initial dump cleanup */ }
+                catch (SemaphoreFullException ex)
+                {
+                    _logger.LogWarning(ex, "Outbound route lock already released during initial dump cleanup for {Peer}", _peer);
+                }
             }
 
             Interlocked.Exchange(ref _refreshRunning, 0);
@@ -513,8 +516,11 @@ public sealed class BgpSession : IBgpSessionHandler, IDisposable
         finally
         {
             try { _advertisedPrefixesLock.Release(); }
-            catch (ObjectDisposedException) { }
-            catch (SemaphoreFullException) { }
+            catch (ObjectDisposedException) { /* expected when Dispose races with refresh cleanup */ }
+            catch (SemaphoreFullException ex)
+            {
+                _logger.LogWarning(ex, "Outbound route lock already released during refresh cleanup for {Peer}", _peer);
+            }
         }
     }
 
@@ -650,7 +656,8 @@ public sealed class BgpSession : IBgpSessionHandler, IDisposable
     private async Task SendEndOfRibAsync()
     {
         var count = await _protocol.SendEndOfRibAsync(_metrics.UpdateSent);
-        _logger.LogDebug("End-of-RIB sent to {Peer}", _peer);
+        if (count > 0)
+            _logger.LogDebug("End-of-RIB sent to {Peer}", _peer);
         if (count > 1)
             _logger.LogDebug("End-of-RIB (IPv6/Unicast) sent to {Peer}", _peer);
     }

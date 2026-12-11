@@ -73,6 +73,23 @@ public class ConfigValidationTests
         act();
     }
 
+    [Fact]
+    public void Validate_RejectsReservedAsTransLocalAsn()
+    {
+        var config = Config(bgp: Bgp(asn: 23456));
+
+        var ex = Assert.Throws<InvalidOperationException>(config.Validate);
+        Assert.Contains("Bgp.Asn", ex.Message);
+    }
+
+    [Fact]
+    public void Validate_AcceptsFourByteLocalAsn()
+    {
+        var config = Config(bgp: Bgp(asn: 4_200_000_000));
+
+        config.Validate();
+    }
+
     // ---- PrefixSources (fail loud at startup instead of a silent empty source at load) ----
 
     [Fact]
