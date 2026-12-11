@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.7.0](https://github.com/ruhex/BGPLite/compare/v1.6.0...v1.7.0) (2026-12-11)
+
+
+### Features
+
+* **providers:** add remote PrefixCatalogs manifest support and deprecated communities ([#666](https://github.com/ruhex/BGPLite/issues/666)) ([1c51c03](https://github.com/ruhex/BGPLite/commit/1c51c036f35e810fb46b2cf6079217c9ef15e12f))
+* **server:** extract BGP-4 protocol stack into standalone BGPLite.Protocol NuGet package ([#664](https://github.com/ruhex/BGPLite/issues/664)) ([d57b9c6](https://github.com/ruhex/BGPLite/commit/d57b9c6d2ea39e9739bcd584e3378977506e281b))
+* **server:** incremental BGP UPDATEs, targeted peer refresh, default AutoRefresh, and list updatedAt ([#668](https://github.com/ruhex/BGPLite/issues/668)) ([01faf94](https://github.com/ruhex/BGPLite/commit/01faf94c97085347df3765b9081c1e0462098d96))
+
+
+### Bug Fixes
+
+* **tests:** update OpenAI prefix URL in integration stand config ([#667](https://github.com/ruhex/BGPLite/issues/667)) ([9b69c03](https://github.com/ruhex/BGPLite/commit/9b69c0368d7504b8342e431d1febc9c1dfafa94e))
+
 ## [1.6.0](https://github.com/ruhex/BGPLite/compare/v1.5.0...v1.6.0) (2026-11-27)
 
 
