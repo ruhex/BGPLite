@@ -11,13 +11,14 @@ BGPLite is a lightweight BGP route server with dynamic prefix provisioning via R
 
 ## Architecture overview
 
-A modular monolith with strict one-directional layering: `BGPLite.Protocol` (codecs, BCL-only leaf) and `BGPLite.Contracts` (shared interfaces/DTOs, dependency-free leaf) sit at the bottom; `BGPLite.Routing` and `BGPLite.Providers` build on them; `BGPLite.Server` owns the session FSM and TCP; `BGPLite.Api` owns the management API and persistence; the `BGPLite` app is the composition root.
+A modular monolith with strict one-directional layering built on top of the standalone **`BGPLite.Protocol`** NuGet package ([`ruhex/BGPLite.Protocol`](https://github.com/ruhex/BGPLite.Protocol), zero-dependency BCL-only wire codecs, passive session FSM `BgpProtocolSession`, and transport `IBgpConnection`/`SocketBgpConnection`/`TcpMd5`): `BGPLite.Contracts` (shared interfaces/DTOs, dependency-free leaf) sits at the bottom; `BGPLite.Configuration`, `BGPLite.Routing`, and `BGPLite.Providers` build on them; `BGPLite.Server` owns the TCP listener, route assembly, and the thin route-server `BgpSession` adapter (`IBgpSessionHandler` + `RouteServerErrorPolicy` + `LoggerBgpSessionDiagnostics`); `BGPLite.Api` owns the management API and persistence; the `BGPLite` app is the composition root.
 
 The dependency matrix, layer responsibilities, composition-root wiring, seams, and data flow are detailed in `docs/ARCHITECTURE.md`. The layering rules are enforced by `LayeringTests`/`CompositionContractTests` — violations fail CI, not review.
 
 ## Tech stack
 
 - Language: C# (.NET 10, `global.json` is the source of truth)
+- BGP Protocol: `BGPLite.Protocol` NuGet package (`ruhex/BGPLite.Protocol` — BCL-only codecs, OPEN negotiation, passive FSM, framing, transport)
 - Server: `Microsoft.Extensions.Hosting` + raw TCP `Socket`/`NetworkStream`
 - API: raw HTTP listener (`System.Net.HttpListener`)
 - Database: SQLite via Entity Framework Core (`Microsoft.EntityFrameworkCore.Sqlite`)
@@ -65,6 +66,9 @@ dotnet build
 # build in release
 dotnet build -c Release
 
+# verify exact CI formatting check
+dotnet format BGPLite.sln --verify-no-changes --severity warn --no-restore
+
 # run locally
 dotnet run --project BGPLite
 ```
@@ -83,7 +87,7 @@ Format only the files affected by the change when practical (`dotnet format --in
 Where execution starts — for everything else, start from the Repository layout above.
 
 - Main process and DI composition root: `BGPLite/Program.cs`
-- BGP listener: `BGPLite.Server/BgpServer.cs` → per-connection FSM: `BGPLite.Server/BgpSession.cs`
+- BGP listener: `BGPLite.Server/BgpServer.cs` → per-connection route-server adapter: `BGPLite.Server/BgpSession.cs` (delegates FSM/framing/timers to `BGPLite.Protocol.Session.BgpProtocolSession`; route-server policy overrides live in `BGPLite.Server/RouteServerErrorPolicy.cs`)
 - Management API: `BGPLite.Api/ManagementApi.cs` (persistence behind it: `BGPLite.Api/PeerStore.cs`)
 
 ## Agent constraints
@@ -113,23 +117,28 @@ Where execution starts — for everything else, start from the Repository layout
 
 BGP protocol bugs can cause route leaks or session resets, so correctness beats cleverness.
 
+Where protocol code lives:
+
+- Wire codecs, OPEN/capability negotiation, RFC 7606 validation, framing, passive FSM (`BgpProtocolSession`), and transport (`SocketBgpConnection`, `TcpMd5`) live in the separate repository **`ruhex/BGPLite.Protocol`** and are consumed here via the `BGPLite.Protocol` NuGet package.
+- Fix protocol/wire/FSM bugs in `ruhex/BGPLite.Protocol`, publish a new version, and bump `<PackageReference Include="BGPLite.Protocol" ... />` here — do not work around protocol bugs in `BGPLite.Server`.
+- This repository owns route-server policy overrides (`BGPLite.Server/RouteServerErrorPolicy.cs`), inbound route ownership/filtering/implicit withdrawals (`BgpSession` + `RouteTable`), outbound route assembly/aggregation, and startup/API validation (`BgpConfig.Validate()`, `ManagementApi`).
+
 RFC policy:
 
-- When changing BGP protocol behavior, consult the applicable RFC before implementing or modifying behavior. Do not infer protocol semantics from existing code alone.
+- When changing BGP behavior or route-server policy, consult the applicable RFC before implementing or modifying behavior. Do not infer protocol semantics from existing code alone.
 - RFC requirements take precedence over assumptions, existing implementation patterns, or comments when determining protocol behavior.
 - Applicable RFCs beyond the base spec (RFC 4271): RFC 5492 (capabilities advertisement), RFC 6793 (4-octet AS number), RFC 7606 (revised UPDATE error handling), RFC 7607 (AS 0 rejection), RFC 4486 (Cease subcodes), RFC 1997 (communities), RFC 8092 (large communities), RFC 2918 (route refresh), RFC 4724 (graceful restart), RFC 2385 (TCP-MD5, optional per peer — never log or echo the password).
 
 Rules:
 
-- OPEN messages must validate ASN, hold time, and BGP identifier according to RFC 4271 (§4.2/§6.2); hold time 1–2 s MUST be rejected with Unacceptable Hold Time.
-- UPDATE messages must validate NLRI/prefix encoding, attribute flags and lengths, required well-known attributes, and other constraints required by the applicable RFCs. Do not assume a fixed path-attribute ordering unless required by the relevant specification.
+- Startup config (`BgpConfig.Validate()`) and API handlers MUST enforce the same protocol preconditions as `BGPLite.Protocol` (e.g. reject AS 0, reserved `AS_TRANS` 23456 as local ASN, hold time 1–2 s or > 65535, invalid router IDs, non-global IPv6 next hops) so invalid config fails loud at startup rather than at handshake time.
 - KEEPALIVE interval is derived from the negotiated hold time: `max(negotiatedHoldTime / 3, 1)` (`OpenNegotiator`); the configured `KeepAlive` value is validated against HoldTime/3 but the wire interval always follows the negotiated hold time.
-- NOTIFICATION messages must include the correct error code/subcode per RFC 4271; exactly one NOTIFICATION per teardown (enforced by the `_teardownReason` CAS latch in `BgpSession`).
-- The implementation uses a passive-only FSM subset. For inbound sessions, the normal path is Idle → Connect → OpenSent → OpenConfirm → Established. Active and ConnectRetryTimer are intentionally not implemented (D1, #10 item 1). Do not reintroduce them accidentally.
-- Hold timer expiry must send NOTIFICATION (Hold Timer Expired) and reset to Idle; hold time 0 disables both timers (RFC 4271 §4.2/§6.5).
-- The writer currently emits path attributes in ascending type-code order (ORIGIN, AS_PATH, NEXT_HOP, COMMUNITY, AS4_PATH, LARGE_COMMUNITY) — an implementation choice, not an RFC requirement (D15).
+- Exactly one NOTIFICATION per teardown (enforced by the `_teardownReason` CAS latch inside `BgpProtocolSession`; `BgpSession` must never write raw NOTIFICATIONs directly).
+- The session engine uses a passive-only FSM subset (Idle → Connect → OpenSent → OpenConfirm → Established). Active and ConnectRetryTimer are intentionally not implemented (D1, #10 item 1).
+- Re-announcements excluded by AS-loop detection, incoming filters, or non-global IPv6 next hops (`BgpInboundUpdate.ExcludedPrefixes`) MUST implicitly withdraw any previously owned route for that prefix from `RouteTable` (RFC 4271 §3.2/§9).
+- Outbound path attributes are emitted in ascending type-code order (ORIGIN, AS_PATH, NEXT_HOP, COMMUNITY, AS4_PATH, LARGE_COMMUNITY) — an implementation choice, not an RFC requirement (D15).
 
-Deliberate deviations from the RFCs are catalogued in `docs/DESIGN_DECISIONS.md` (D1–D15, with context and trackers). Check that catalog before "fixing" behavior that looks wrong — it is usually a recorded decision, not a bug; when you close or change one, update the catalog.
+Deliberate route-server deviations from the RFCs are catalogued in `docs/DESIGN_DECISIONS.md` (D1–D15, with context and trackers) and isolated in `RouteServerErrorPolicy`. Check that catalog before "fixing" behavior that looks wrong — it is usually a recorded decision, not a bug; when you close or change one, update the catalog.
 
 ## Session and server state rules
 
@@ -137,8 +146,8 @@ Deliberate deviations from the RFCs are catalogued in `docs/DESIGN_DECISIONS.md`
 - Do not hold the session lock while sending data or writing to listeners.
 - Avoid blocking synchronous I/O on BGP session threads (the send/read paths are async end-to-end, including the persistence contract: `IPeerStore` is async-only since #262 — keep new store members async).
 - CancellationToken must propagate through long-running network and background operations; OCE from caller cancellation is never swallowed or cached as a failure (#114/#225/#254).
-- Timer callbacks and session shutdown must be safe when executed concurrently — cross-thread teardown coordination goes through atomic latches (see the `_teardownReason` CAS in `BgpSession`), not read-then-write flags.
-- Session disposal must be idempotent — use the `Interlocked.Exchange` test-and-set pattern (`BgpSession.Dispose`, `SocketBgpConnection.Dispose`); a second `Dispose` must be a no-op, not a double-release.
+- Timer callbacks and session shutdown must be safe when executed concurrently — cross-thread teardown coordination goes through atomic latches (owned by `BgpProtocolSession`; refresh debouncing uses Dekker/CAS in `BgpSession`), not read-then-write flags.
+- Session disposal must be idempotent — use the `Interlocked.Exchange` test-and-set pattern (`BgpSession.Dispose`); a second `Dispose` must be a no-op, not a double-release.
 - Session capacity: there is deliberately NO global max-active session cap (D9) — a route server is designed to hold many peers; inbound-connect floods are bounded per source IP by `Bgp.MaxAcceptsPerIpPerMinute` instead. Reintroducing a global cap is a product decision, not a bug fix.
 - Progress events should distinguish connecting, open, established, closing, and error states.
 - Normal local teardown sends exactly one NOTIFICATION (Cease) before closing the socket. Deliberate silent-close paths (Graceful Restart-aware shutdown, session replacement, and peer NOTIFICATION handling) must not send an additional NOTIFICATION.
@@ -192,7 +201,7 @@ BGPLite is a network-facing BGP route server with an HTTP management plane — t
 ## Testing expectations
 
 - Before changing behavior, locate existing tests covering the affected code and extend them when the behavior changes.
-- Protocol changes: run `dotnet test --filter "FullyQualifiedName~BGPLite.Tests.BgpMessage"` at minimum.
+- `BGPLite.Protocol` package bumps or policy changes: run full `dotnet test` + `dotnet format BGPLite.sln --verify-no-changes --severity warn --no-restore` at minimum (protocol-level unit/codec tests live in `ruhex/BGPLite.Protocol`).
 - Server/session changes: run `dotnet test` at minimum.
 - Routing changes: run `dotnet test --filter "FullyQualifiedName~BGPLite.Tests.RouteTable"` at minimum.
 - Config changes: run `dotnet test --filter "FullyQualifiedName~BGPLite.Tests.Configuration"` at minimum.
@@ -220,3 +229,7 @@ Follow `CONTRIBUTING.md`:
 - Are RIPE Stat fetch failures handled gracefully without blocking BGP sessions?
 - Can a failed DB write masquerade as a successful peer registration?
 - Are ASN ranges, IP addresses, and community values validated before use?
+- **Cross-layer contract sync:** When upgrading `BGPLite.Protocol` or tightening any precondition/return-value contract in a lower layer (e.g. rejecting `AS_TRANS`, returning `0`/`false` on skipped sends), did you audit upstream validators (`BgpConfig.Validate()`, API handlers) and callers (logs/metrics) so invalid config fails loud at startup and unsent operations are never logged as sent?
+- **Moved/copied `catch` audit:** Did you re-audit every `catch` block in touched or extracted code instead of copying legacy silent catches verbatim — documenting expected teardown races (e.g. `ObjectDisposedException`) and logging invariant failures (e.g. `SemaphoreFullException`) with the exception?
+- **Test-helper assertion audit:** When refactoring a test helper or client to delegate to a new builder/path, did you inspect the tests calling it to verify assertions check the actual emitted/returned artifact rather than a decoupled constructor field?
+- **Pre-PR diff pass:** Before opening a PR (especially multi-file refactors), do a dedicated pass over the full `git diff` specifically for the three items above — green tests alone do not catch contract drift or unexercised failure/log paths.
