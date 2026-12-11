@@ -36,9 +36,8 @@ internal sealed class PrefixAutoRefreshService : IHostedService, IDisposable
     private readonly TimeProvider _timeProvider;
     private readonly Random _jitterRandom;
     private readonly CancellationTokenSource _cts = new();
-    // Source names are fixed at process start (config is not hot-reloaded for PrefixSources). Captured
-    // once from AppConfig — avoids sync-over-async enumeration through the service at tick time.
-    private readonly List<string> _sourceNames;
+    // Fallback static source names when a test fake does not override IPrefixSourceService.GetAllSources().
+    private readonly List<string> _staticSourceNames;
     // Per-source next-check instant (UTC). A source is re-polled when the timer ticks past this.
     private readonly Dictionary<string, DateTimeOffset> _nextCheck = new();
     private PeriodicTimer? _timer;
@@ -58,7 +57,7 @@ internal sealed class PrefixAutoRefreshService : IHostedService, IDisposable
         _logger = logger;
         _timeProvider = timeProvider ?? TimeProvider.System;
         _jitterRandom = jitterRandom ?? new Random();
-        _sourceNames = [.. (appConfig.PrefixSources ?? []).Select(s => s.Name)]; // YAML null = no sources
+        _staticSourceNames = [.. (appConfig.PrefixSources ?? []).Select(s => s.Name)]; // YAML null = no sources
     }
 
     public Task StartAsync(CancellationToken cancellationToken)
@@ -160,8 +159,27 @@ internal sealed class PrefixAutoRefreshService : IHostedService, IDisposable
             ? TimeSpan.FromMilliseconds(Math.Min(_config.MaxJitterMs, AppConfig.MaxAutoRefreshJitterMs))
             : TimeSpan.Zero;
 
+        var catalogChanged = false;
+        try
+        {
+            catalogChanged = await _prefixSources.RefreshCatalogsAsync(ct);
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Auto-refresh: catalog refresh failed; continuing with existing sources");
+        }
+
+        if (catalogChanged)
+            changed.Add("__catalog__");
+
+        var liveSources = _prefixSources.GetAllSources();
+        var sourceNames = liveSources.Count > 0
+            ? liveSources.Select(s => s.Name).ToList()
+            : _staticSourceNames;
+
         var polledInThisCycle = 0;
-        foreach (var name in _sourceNames)
+        foreach (var name in sourceNames)
         {
             // First tick: _nextCheck has no entry yet — poll immediately to populate the cache.
             if (_nextCheck.TryGetValue(name, out var due) && now < due)

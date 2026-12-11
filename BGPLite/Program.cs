@@ -85,10 +85,16 @@ builder.Services.AddSingleton<IRouteFilter>(sp =>
 // (AsnList / Country / PrefixSource). ConfigCommunityResolver reads static config; Phase 2 will
 // add a DB-backed resolver for named user lists behind the same ICommunityResolver interface.
 builder.Services.AddSingleton<ICommunityResolver>(sp =>
-    new ConfigCommunityResolver(
+{
+    var prefixSources = sp.GetRequiredService<IPrefixSourceService>();
+    return new ConfigCommunityResolver(
         sp.GetRequiredService<AppConfig>(),
         sp.GetRequiredService<BgpConfig>(),
-        sp.GetService<ILogger<ConfigCommunityResolver>>()));
+        sp.GetService<ILogger<ConfigCommunityResolver>>(),
+        dynamicSourceLookup: name => prefixSources.TryGetSource(name, out var s)
+            ? (s!.Community, s.DeprecatedCommunities)
+            : null);
+});
 builder.Services.AddSingleton(new BgpMetrics());
 
 // Prefix sources (file / HTTP / ...) resolved by Kind via a provider factory,
@@ -147,6 +153,7 @@ static void ConfigureHttpSourceClient(HttpClient c)
 
 builder.Services.AddSingleton<HttpPrefixProvider>();
 builder.Services.AddSingleton<FilePrefixProvider>();
+builder.Services.AddSingleton<PrefixCatalogLoader>();
 builder.Services.AddSingleton<IPrefixSourceProvider>(sp => sp.GetRequiredService<HttpPrefixProvider>());
 builder.Services.AddSingleton<IPrefixSourceProvider>(sp => sp.GetRequiredService<FilePrefixProvider>());
 builder.Services.AddSingleton<PrefixSourceProviderFactory>();
@@ -162,7 +169,8 @@ builder.Services.AddSingleton(sp => new PrefixSourceService(
         // Push updated prefixes to all established peers. ISessionManager resolved lazily (registered
         // later) — singletons are constructed on first use.
         await sp.GetRequiredService<ISessionManager>().RefreshAllEstablishedAsync();
-    }));
+    },
+    catalogLoader: sp.GetRequiredService<PrefixCatalogLoader>()));
 builder.Services.AddSingleton<IPrefixSourceService>(sp => sp.GetRequiredService<PrefixSourceService>());
 
 // RIPE Stat provider — registered unconditionally so arbitrary ASNs (peer custom ASNs,

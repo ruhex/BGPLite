@@ -36,6 +36,21 @@ RipeStat:
   # A Community (here or on a PrefixSource below) tags advertised prefixes so a peer can filter by origin;
   # lists without a Community are advertised untagged (no behavior change).
 
+# Remote JSON prefix catalogs (manifest.json, schemaVersion: 1) fetched over HTTP with ETag/304.
+# Each entry's relative `path` under `lists/` is resolved on the same origin as the catalog URL.
+# Community values are expanded as `<CommunityAsn or Bgp.Asn>:<communityValue>`, plus optional
+# `deprecatedCommunities` during peer migration. Static PrefixSources below win on name clashes.
+# PrefixCatalogs:
+#   - Name: official
+#     Url: "https://raw.githubusercontent.com/ruhex/prefix-lists/main/manifest.json"
+#     # CommunityAsn: 65444               # optional 16-bit ASN (defaults to Bgp.Asn)
+#     # EmitDeprecatedCommunities: true   # emit deprecatedCommunities alongside primary (default true)
+#     # Timeout: 30
+#     # Include: [ru, cloudflare, youtube]
+#     # Exclude: [aws]
+#     # CommunityOverrides:
+#     #   ru: "65445:643"
+
 # Prefix sources loaded at startup via the provider factory (Kind: file | http).
 # "http" fetches any direct raw-file URL (raw.githubusercontent.com, a gist, self-hosted, ...).
 # Each source may override the HTTP timeout (Timeout, seconds) and tag a Community in "ASN:VALUE".

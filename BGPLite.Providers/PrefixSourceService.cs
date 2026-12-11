@@ -20,6 +20,7 @@ public sealed class PrefixSourceService : IPrefixSourceService
     private readonly TimeSpan _cacheTtl;
     private readonly TimeSpan _negativeTtl;
     private readonly TimeProvider _timeProvider;
+    private readonly PrefixCatalogLoader? _catalogLoader;
     // Convergence: started whenever a load detects an actual content change, regardless of which
     // entry point triggered the load (connect-path GetAsync vs. auto-refresh RefreshAsync). Without this,
     // a connect-path load that silently updated the cache would mask the change from a subsequent
@@ -35,8 +36,16 @@ public sealed class PrefixSourceService : IPrefixSourceService
     // _onSourceChanged). The RU projection's cache-layer consumer (PrefixService) subscribes to
     // invalidate its projection so the next rebuild re-projects from the committed content.
     public event Action<string>? ContentCommitted;
-    // Pre-built name→source lookup (replaces per-call FirstOrDefault linear scan).
-    private readonly Dictionary<string, PrefixSourceConfig> _sourcesByName;
+    // Static sources from appsettings.yml (always take precedence over catalog entries on ID clash).
+    private readonly List<PrefixSourceConfig> _staticSources;
+    // Atomic snapshot of static + catalog sources (replaced wholesale when a catalog updates).
+    private SourceSnapshot _effectiveSources;
+    // Per-catalog cached state (sources + ETag/LastModified) for stale-on-failure and 304 checks.
+    private readonly Dictionary<string, CatalogState> _catalogStates = new(StringComparer.Ordinal);
+    private readonly SemaphoreSlim _catalogGate = new(1, 1);
+    private volatile bool _catalogsPrimed;
+    // UTC ticks before which EnsureCatalogsPrimedAsync backs off after a partial/failed startup prime.
+    private long _nextCatalogPrimeRetryTicks;
 
     // Name → (prefix list, cached at, is negative, ETag, LastModified). Negative entries use _negativeTtl.
     // ETag/LastModified enable conditional re-fetches (If-None-Match / If-Modified-Since → 304).
@@ -51,7 +60,8 @@ public sealed class PrefixSourceService : IPrefixSourceService
         TimeSpan? cacheTtl = null,
         TimeSpan? negativeTtl = null,
         TimeProvider? timeProvider = null,
-        Func<string, Task>? onSourceChanged = null)
+        Func<string, Task>? onSourceChanged = null,
+        PrefixCatalogLoader? catalogLoader = null)
     {
         // "PrefixSources:" (YAML null) is a documented-valid "no sources" config.
         var duplicate = (config.PrefixSources ?? [])
@@ -68,7 +78,9 @@ public sealed class PrefixSourceService : IPrefixSourceService
         _negativeTtl = negativeTtl ?? TimeSpan.FromSeconds(30);
         _timeProvider = timeProvider ?? TimeProvider.System;
         _onSourceChanged = onSourceChanged;
-        _sourcesByName = (config.PrefixSources ?? []).ToDictionary(s => s.Name);
+        _catalogLoader = catalogLoader;
+        _staticSources = [.. (config.PrefixSources ?? [])];
+        _effectiveSources = BuildSnapshot(_staticSources, []);
     }
 
     /// <inheritdoc cref="IPrefixSourceService.GetAsync" />
@@ -86,15 +98,171 @@ public sealed class PrefixSourceService : IPrefixSourceService
     /// too, exactly as <see cref="LoadDefaultAsync"/> does.
     /// </para>
     /// </remarks>
-    public async Task<IReadOnlyList<IpPrefix>> GetAsync(string name, CancellationToken ct = default)
+    public IReadOnlyList<PrefixSourceConfig> GetAllSources() =>
+        Volatile.Read(ref _effectiveSources).Ordered;
+
+    public bool TryGetSource(string name, out PrefixSourceConfig? source) =>
+        Volatile.Read(ref _effectiveSources).ByName.TryGetValue(name, out source);
+
+    public Task<bool> RefreshCatalogsAsync(CancellationToken ct = default) =>
+        RefreshCatalogsCoreAsync(onlyIfUnprimed: false, ct);
+
+    public async Task EnsureCatalogsPrimedAsync(CancellationToken ct = default)
     {
-        if (!_sourcesByName.TryGetValue(name, out var source))
+        if (_catalogsPrimed || _catalogLoader is null || (_config.PrefixCatalogs?.Count ?? 0) == 0)
+            return;
+        var retryTicks = Volatile.Read(ref _nextCatalogPrimeRetryTicks);
+        if (retryTicks > 0 && _timeProvider.GetUtcNow().UtcTicks < retryTicks)
+            return;
+        await RefreshCatalogsCoreAsync(onlyIfUnprimed: true, ct);
+    }
+
+    private async Task<bool> RefreshCatalogsCoreAsync(bool onlyIfUnprimed, CancellationToken ct)
+    {
+        var catalogs = _config.PrefixCatalogs ?? [];
+        if (catalogs.Count == 0 || _catalogLoader is null)
+            return false;
+
+        List<string>? changedOrRemovedNames = null;
+        bool anyUpdated;
+
+        await _catalogGate.WaitAsync(ct);
+        try
         {
-            _logger.LogWarning("Prefix source '{Name}' not found in configuration.", name);
-            return [];
+            if (onlyIfUnprimed)
+            {
+                if (_catalogsPrimed)
+                    return false;
+                var retryTicks = Volatile.Read(ref _nextCatalogPrimeRetryTicks);
+                if (retryTicks > 0 && _timeProvider.GetUtcNow().UtcTicks < retryTicks)
+                    return false;
+            }
+
+            // Stage per-catalog updates until the full pass finishes without cancellation so
+            // a mid-pass cancel never commits catalog A's validators without publishing its snapshot.
+            var staged = new Dictionary<string, CatalogState>(StringComparer.Ordinal);
+            anyUpdated = false;
+            foreach (var catalog in catalogs)
+            {
+                _catalogStates.TryGetValue(catalog.Name, out var prev);
+                try
+                {
+                    var loaded = await _catalogLoader.LoadAsync(
+                        catalog,
+                        _config.Bgp.Asn,
+                        prev?.ETag,
+                        prev?.LastModified,
+                        ct);
+
+                    if (loaded.NotModified)
+                    {
+                        if (prev is not null)
+                            staged[catalog.Name] = prev with
+                            {
+                                ETag = loaded.ETag ?? prev.ETag,
+                                LastModified = loaded.LastModified ?? prev.LastModified,
+                            };
+                        continue;
+                    }
+
+                    if (prev is null || !SameCatalogSources(prev.Sources, loaded.Sources))
+                        anyUpdated = true;
+
+                    staged[catalog.Name] = new CatalogState(loaded.Sources, loaded.ETag, loaded.LastModified);
+                    _logger.LogInformation("Prefix catalog '{Name}': loaded {Count} source(s).",
+                        LogSanitizer.SanitizeForLog(catalog.Name), loaded.Sources.Count);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex,
+                        "Prefix catalog '{Name}' fetch failed — keeping {Count} previously loaded source(s).",
+                        LogSanitizer.SanitizeForLog(catalog.Name), prev?.Sources.Count ?? 0);
+                }
+            }
+
+            foreach (var (name, state) in staged)
+                _catalogStates[name] = state;
+
+            if (anyUpdated)
+            {
+                var prevSnapshot = Volatile.Read(ref _effectiveSources);
+                var mergedCatalogSources = new List<PrefixSourceConfig>();
+                foreach (var catalog in catalogs)
+                    if (_catalogStates.TryGetValue(catalog.Name, out var state))
+                        mergedCatalogSources.AddRange(state.Sources);
+
+                var newSnapshot = BuildSnapshot(_staticSources, mergedCatalogSources);
+                changedOrRemovedNames = CollectChangedSourceNames(prevSnapshot, newSnapshot);
+
+                // Evict cached prefix lists and validators for sources that were removed, newly
+                // added, or whose fetch identity (URL/Kind/Path/Headers) changed so a subsequent
+                // load cannot serve stale prefixes or send old ETag/Last-Modified to a new URL.
+                foreach (var name in changedOrRemovedNames)
+                {
+                    var hadPrev = prevSnapshot.ByName.TryGetValue(name, out var oldSrc);
+                    var hasNew = newSnapshot.ByName.TryGetValue(name, out var newSrc);
+                    if (!hadPrev || !hasNew || !SameFetchIdentity(oldSrc!, newSrc!))
+                        _cache.TryRemove(name, out _);
+                }
+
+                Volatile.Write(ref _effectiveSources, newSnapshot);
+            }
+
+            var allLoaded = catalogs.All(c => _catalogStates.ContainsKey(c.Name));
+            var wasPrimed = _catalogsPrimed;
+            _catalogsPrimed = allLoaded;
+            if (allLoaded)
+            {
+                Volatile.Write(ref _nextCatalogPrimeRetryTicks, 0);
+                if (!wasPrimed
+                    && !string.IsNullOrWhiteSpace(_config.DefaultPrefixSource)
+                    && !TryGetSource(_config.DefaultPrefixSource, out _))
+                {
+                    _logger.LogError(
+                        "DefaultPrefixSource '{Name}' did not resolve from any static PrefixSources or configured PrefixCatalogs — unconfigured peers will receive zero default prefixes.",
+                        LogSanitizer.SanitizeForLog(_config.DefaultPrefixSource));
+                }
+            }
+            else
+            {
+                Volatile.Write(ref _nextCatalogPrimeRetryTicks, _timeProvider.GetUtcNow().UtcTicks + _negativeTtl.Ticks);
+            }
+        }
+        finally
+        {
+            _catalogGate.Release();
         }
 
-        var prefixes = (await LoadCachedAsync(source, ct)).Prefixes;
+        // Notify cache-layer projections (such as PrefixService's RU cache) AFTER releasing _catalogGate.
+        if (changedOrRemovedNames is { Count: > 0 })
+        {
+            foreach (var name in changedOrRemovedNames)
+            {
+                try { ContentCommitted?.Invoke(name); }
+                catch (Exception ex) { _logger.LogWarning(ex, "ContentCommitted handler failed for '{Name}'.", name); }
+            }
+        }
+
+        return anyUpdated;
+    }
+
+    public async Task<IReadOnlyList<IpPrefix>> GetAsync(string name, CancellationToken ct = default)
+    {
+        if (!TryGetSource(name, out var source))
+        {
+            await EnsureCatalogsPrimedAsync(ct);
+            if (!TryGetSource(name, out source))
+            {
+                if ((_config.PrefixCatalogs?.Count ?? 0) > 0 && !_catalogsPrimed)
+                    throw new InvalidOperationException(
+                        $"Prefix source '{name}' is unavailable because one or more configured prefix catalogs failed to load.");
+                _logger.LogWarning("Prefix source '{Name}' not found in configuration.", name);
+                return [];
+            }
+        }
+
+        var prefixes = (await LoadCachedAsync(source!, ct)).Prefixes;
 
         if (prefixes.Count == 0 && _cache.TryGetValue(name, out var entry) &&
             entry.Negative && _timeProvider.GetUtcNow().UtcDateTime - entry.CachedAt < _negativeTtl)
@@ -120,20 +288,27 @@ public sealed class PrefixSourceService : IPrefixSourceService
         if (string.IsNullOrWhiteSpace(defaultName))
             return ([], false);
 
-        if (!_sourcesByName.TryGetValue(defaultName, out var source))
+        if (!TryGetSource(defaultName, out var source))
         {
-            _logger.LogWarning("DefaultPrefixSource '{Name}' does not match any configured source.", defaultName);
-            return ([], false);
+            await EnsureCatalogsPrimedAsync(ct);
+            if (!TryGetSource(defaultName, out source))
+            {
+                if ((_config.PrefixCatalogs?.Count ?? 0) > 0 && !_catalogsPrimed)
+                    throw new InvalidOperationException(
+                        $"Default prefix source '{defaultName}' is unavailable because one or more configured prefix catalogs failed to load.");
+                _logger.LogWarning("DefaultPrefixSource '{Name}' does not match any configured source.", defaultName);
+                return ([], false);
+            }
         }
 
-        var (prefixes, changed) = await LoadCachedAsync(source, ct, triggerCallback: false);
+        var (prefixes, changed) = await LoadCachedAsync(source!, ct, triggerCallback: false);
 
         // An empty result served from a fresh NEGATIVE entry is failure backoff, not
         // content. The negative entry is only ever written by the failure path above, so a
         // negative hit means "the last real load failed" — surface it as a failure so the RU
         // caller stale-serves (or throws) instead of positively caching an empty set for the full
         // RU TTL. A legitimately empty source writes a NON-negative entry and passes through.
-        if (prefixes.Count == 0 && _cache.TryGetValue(source.Name, out var entry) &&
+        if (prefixes.Count == 0 && _cache.TryGetValue(source!.Name, out var entry) &&
             entry.Negative && _timeProvider.GetUtcNow().UtcDateTime - entry.CachedAt < _negativeTtl)
         {
             throw new InvalidOperationException(
@@ -145,8 +320,9 @@ public sealed class PrefixSourceService : IPrefixSourceService
 
     public async Task<IReadOnlyList<(PrefixSourceConfig Source, IReadOnlyList<IpPrefix> Prefixes)>> LoadAllAsync(CancellationToken ct = default)
     {
+        await EnsureCatalogsPrimedAsync(ct);
         var result = new List<(PrefixSourceConfig Source, IReadOnlyList<IpPrefix> Prefixes)>();
-        foreach (var source in _config.PrefixSources ?? [])
+        foreach (var source in GetAllSources())
         {
             IReadOnlyList<IpPrefix> prefixes;
             try { prefixes = (await LoadCachedAsync(source, ct)).Prefixes; }
@@ -178,20 +354,20 @@ public sealed class PrefixSourceService : IPrefixSourceService
     /// </summary>
     public async Task<bool> RefreshAsync(string sourceName, CancellationToken ct = default)
     {
-        if (!_sourcesByName.TryGetValue(sourceName, out var source))
+        if (!TryGetSource(sourceName, out var source))
         {
             _logger.LogWarning("Auto-refresh: source '{Name}' not found in configuration.", sourceName);
             return false;
         }
         try
         {
-            var (_, changed) = await LoadCachedAsync(source, ct, forceRefresh: true, triggerCallback: false);
+            var (_, changed) = await LoadCachedAsync(source!, ct, forceRefresh: true, triggerCallback: false);
             return changed;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }  // only CALLER cancellation propagates — a foreign-token OCE (the fetch budget firing on a live ct) must stay a per-source failure below
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Auto-refresh: failed to reload source '{Name}'.", source.Name);
+            _logger.LogWarning(ex, "Auto-refresh: failed to reload source '{Name}'.", source!.Name);
             return false;
         }
     }
@@ -203,16 +379,19 @@ public sealed class PrefixSourceService : IPrefixSourceService
     /// </summary>
     public bool SourceSupportsConditional(string sourceName)
     {
-        if (!_sourcesByName.TryGetValue(sourceName, out var source))
+        if (!TryGetSource(sourceName, out var source))
             return true; // conservative: treat unknown as conditional (short interval)
-        try { return _factory.Get(source.Kind).SupportsConditionalRequests; }
+        try { return _factory.Get(source!.Kind).SupportsConditionalRequests; }
         catch { return true; } // unknown Kind — conservative default
     }
 
     /// <inheritdoc />
     public bool TryGetCached(string name, out IReadOnlyList<IpPrefix>? prefixes)
     {
-        if (_cache.TryGetValue(name, out var entry) && !entry.Negative)
+        if (TryGetSource(name, out var currentSource)
+            && _cache.TryGetValue(name, out var entry)
+            && !entry.Negative
+            && string.Equals(entry.SourceKey, GetSourceCacheKey(currentSource!), StringComparison.Ordinal))
         {
             prefixes = entry.List;
             return true;
@@ -233,7 +412,8 @@ public sealed class PrefixSourceService : IPrefixSourceService
     private async Task<(IReadOnlyList<IpPrefix> Prefixes, bool Changed)> LoadCachedAsync(
         PrefixSourceConfig source, CancellationToken ct, bool forceRefresh = false, bool triggerCallback = true)
     {
-        if (!forceRefresh && TryGetFresh(source.Name, out var fresh))
+        var sourceKey = GetSourceCacheKey(source);
+        if (!forceRefresh && TryGetFresh(source.Name, sourceKey, out var fresh))
             return (fresh, Changed: false);
 
         var gate = _locks.GetOrAdd(source.Name, _ => new SemaphoreSlim(1, 1));
@@ -242,14 +422,19 @@ public sealed class PrefixSourceService : IPrefixSourceService
         IReadOnlyList<IpPrefix> loaded;
         try
         {
-            if (!forceRefresh && TryGetFresh(source.Name, out var rechecked))
+            if (!forceRefresh && TryGetFresh(source.Name, sourceKey, out var rechecked))
                 return (rechecked, Changed: false);
 
-            // Read stale validators for the conditional request.
+            // Read stale validators for the conditional request — only when the cached entry belongs
+            // to the same source fetch identity (prevents sending URL A's ETag to URL B after a catalog update).
             string? etag = null;
             DateTimeOffset? lastModified = null;
-            if (_cache.TryGetValue(source.Name, out var stale) && !stale.Negative)
+            CacheEntry? stale = null;
+            if (_cache.TryGetValue(source.Name, out var cached)
+                && !cached.Negative
+                && string.Equals(cached.SourceKey, sourceKey, StringComparison.Ordinal))
             {
+                stale = cached;
                 etag = stale.ETag;
                 lastModified = stale.LastModified;
             }
@@ -263,21 +448,25 @@ public sealed class PrefixSourceService : IPrefixSourceService
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }  // only CALLER cancellation propagates — a foreign-token OCE (the fetch budget firing on a live ct) must stay a per-source failure below
             catch
             {
-                if (_cache.TryGetValue(source.Name, out var staleCopy) && !staleCopy.Negative)
+                if (_cache.TryGetValue(source.Name, out var staleCopy)
+                    && !staleCopy.Negative
+                    && string.Equals(staleCopy.SourceKey, sourceKey, StringComparison.Ordinal))
                 {
                     _logger.LogWarning("Source '{Name}' load failed; serving cached copy ({Count} prefixes).",
                         source.Name, staleCopy.List.Count);
                     // Serving stale: no content change relative to what's already cached.
                     return (staleCopy.List, Changed: false);
                 }
-                _cache[source.Name] = new CacheEntry([], _timeProvider.GetUtcNow().UtcDateTime, true);
+                _cache[source.Name] = new CacheEntry([], _timeProvider.GetUtcNow().UtcDateTime, true, SourceKey: sourceKey);
                 throw;
             }
 
             // 304 Not Modified — keep existing data, just refresh the timestamp + validators.
             if (result.NotModified)
             {
-                if (_cache.TryGetValue(source.Name, out var existing) && !existing.Negative)
+                if (_cache.TryGetValue(source.Name, out var existing)
+                    && !existing.Negative
+                    && string.Equals(existing.SourceKey, sourceKey, StringComparison.Ordinal))
                 {
                     _cache[source.Name] = existing with
                     {
@@ -289,7 +478,7 @@ public sealed class PrefixSourceService : IPrefixSourceService
                 }
                 // No prior data (first load got 304?) — treat as empty, no change.
                 _cache[source.Name] = new CacheEntry([], _timeProvider.GetUtcNow().UtcDateTime, false,
-                    result.ETag, result.LastModified);
+                    result.ETag, result.LastModified, sourceKey);
                 return ([], Changed: false);
             }
 
@@ -303,7 +492,7 @@ public sealed class PrefixSourceService : IPrefixSourceService
             // not positional; see SamePrefixes and AsnPrefixProvider).
             var previousList = (stale is not null && !stale.Negative) ? stale.List : null;
             changed = previousList is null || !SamePrefixes(previousList, result.Prefixes);
-            _cache[source.Name] = new CacheEntry(result.Prefixes, now, false, result.ETag, result.LastModified);
+            _cache[source.Name] = new CacheEntry(result.Prefixes, now, false, result.ETag, result.LastModified, sourceKey);
             loaded = result.Prefixes;
         }
         finally
@@ -377,10 +566,11 @@ public sealed class PrefixSourceService : IPrefixSourceService
         return sa.SequenceEqual(sb);
     }
 
-    private bool TryGetFresh(string name, out IReadOnlyList<IpPrefix> list)
+    private bool TryGetFresh(string name, string sourceKey, out IReadOnlyList<IpPrefix> list)
     {
         list = null!;
         if (!_cache.TryGetValue(name, out var entry)) return false;
+        if (!string.Equals(entry.SourceKey, sourceKey, StringComparison.Ordinal)) return false;
 
         var ttl = entry.Negative ? _negativeTtl : _cacheTtl;
         if (_timeProvider.GetUtcNow().UtcDateTime - entry.CachedAt < ttl)
@@ -391,11 +581,107 @@ public sealed class PrefixSourceService : IPrefixSourceService
         return false;
     }
 
-    /// <summary>Cache entry with ETag/Last-Modified for conditional re-fetches.</summary>
+    private static string GetSourceCacheKey(PrefixSourceConfig source) =>
+        $"{source.Kind}|{source.Url ?? source.Path ?? ""}";
+
+    private static bool SameFetchIdentity(PrefixSourceConfig a, PrefixSourceConfig b)
+    {
+        if (!string.Equals(a.Kind, b.Kind, StringComparison.Ordinal)
+            || !string.Equals(a.Url, b.Url, StringComparison.Ordinal)
+            || !string.Equals(a.Path, b.Path, StringComparison.Ordinal))
+            return false;
+
+        var ah = a.Headers;
+        var bh = b.Headers;
+        var aCount = ah?.Count ?? 0;
+        var bCount = bh?.Count ?? 0;
+        if (aCount != bCount) return false;
+        if (aCount > 0)
+        {
+            foreach (var (k, v) in ah!)
+                if (!bh!.TryGetValue(k, out var bv) || !string.Equals(v, bv, StringComparison.Ordinal))
+                    return false;
+        }
+        return true;
+    }
+
+    private static bool SameSourceDefinition(PrefixSourceConfig x, PrefixSourceConfig y)
+    {
+        if (!string.Equals(x.Name, y.Name, StringComparison.Ordinal)
+            || !string.Equals(x.DisplayName, y.DisplayName, StringComparison.Ordinal)
+            || !string.Equals(x.Description, y.Description, StringComparison.Ordinal)
+            || !string.Equals(x.Type, y.Type, StringComparison.Ordinal)
+            || !string.Equals(x.Country, y.Country, StringComparison.Ordinal)
+            || !string.Equals(x.Community, y.Community, StringComparison.Ordinal)
+            || !SameFetchIdentity(x, y))
+            return false;
+        var dx = x.DeprecatedCommunities ?? [];
+        var dy = y.DeprecatedCommunities ?? [];
+        return dx.SequenceEqual(dy, StringComparer.Ordinal);
+    }
+
+    private static List<string> CollectChangedSourceNames(SourceSnapshot prev, SourceSnapshot next)
+    {
+        var changed = new List<string>();
+        foreach (var (name, oldSrc) in prev.ByName)
+        {
+            if (!next.ByName.TryGetValue(name, out var newSrc) || !SameSourceDefinition(oldSrc, newSrc))
+                changed.Add(name);
+        }
+        foreach (var name in next.ByName.Keys)
+        {
+            if (!prev.ByName.ContainsKey(name))
+                changed.Add(name);
+        }
+        return changed;
+    }
+
+    private static SourceSnapshot BuildSnapshot(
+        IReadOnlyList<PrefixSourceConfig> staticSources,
+        IReadOnlyList<PrefixSourceConfig> catalogSources)
+    {
+        var ordered = new List<PrefixSourceConfig>(staticSources.Count + catalogSources.Count);
+        var byName = new Dictionary<string, PrefixSourceConfig>(StringComparer.Ordinal);
+        foreach (var s in staticSources)
+        {
+            if (byName.TryAdd(s.Name, s))
+                ordered.Add(s);
+        }
+        foreach (var s in catalogSources)
+        {
+            // Explicit static PrefixSources always take precedence over catalog entries.
+            if (byName.TryAdd(s.Name, s))
+                ordered.Add(s);
+        }
+        return new SourceSnapshot(ordered, byName);
+    }
+
+    private static bool SameCatalogSources(IReadOnlyList<PrefixSourceConfig> a, IReadOnlyList<PrefixSourceConfig> b)
+    {
+        if (a.Count != b.Count) return false;
+        for (var i = 0; i < a.Count; i++)
+        {
+            if (!SameSourceDefinition(a[i], b[i]))
+                return false;
+        }
+        return true;
+    }
+
+    private sealed record SourceSnapshot(
+        IReadOnlyList<PrefixSourceConfig> Ordered,
+        Dictionary<string, PrefixSourceConfig> ByName);
+
+    private sealed record CatalogState(
+        IReadOnlyList<PrefixSourceConfig> Sources,
+        string? ETag,
+        DateTimeOffset? LastModified);
+
+    /// <summary>Cache entry with ETag/Last-Modified and fetch-identity key for conditional re-fetches.</summary>
     private sealed record CacheEntry(
         IReadOnlyList<IpPrefix> List,
         DateTime CachedAt,
         bool Negative,
         string? ETag = null,
-        DateTimeOffset? LastModified = null);
+        DateTimeOffset? LastModified = null,
+        string? SourceKey = null);
 }

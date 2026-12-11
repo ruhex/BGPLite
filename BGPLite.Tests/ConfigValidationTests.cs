@@ -772,7 +772,10 @@ public class ConfigValidationTests
                     ? elementType
                     : null;
             if (recurseInto is not null)
-                found.AddRange(DiscoverReferenceListPaths(recurseInto, path));
+            {
+                var recursePrefix = elementType is not null ? $"{path}[0]" : path;
+                found.AddRange(DiscoverReferenceListPaths(recurseInto, recursePrefix));
+            }
         }
         return found.Distinct().ToList();
     }
@@ -792,12 +795,23 @@ public class ConfigValidationTests
         object node = root;
         for (var i = 0; i < segments.Length - 1; i++)
         {
-            var property = node.GetType().GetProperty(segments[i])!;
+            var segment = segments[i].Replace("[0]", "", StringComparison.Ordinal);
+            var property = node.GetType().GetProperty(segment)!;
             // A null intermediate (e.g. RipeStat:) is instantiated so the leaf can be planted;
-            // init-only setters accept reflection writes.
+            // init-only setters accept reflection writes. When the intermediate is itself a list
+            // (e.g. PrefixSources[0].DeprecatedCommunities), materialize one element and descend into it.
             var child = property.GetValue(node) ?? Activator.CreateInstance(property.PropertyType)!;
             property.SetValue(node, child);
-            node = child;
+            if (child is IList intermediateList && FindEnumerableElementType(property.PropertyType) is { } elemType)
+            {
+                var elem = Activator.CreateInstance(elemType)!;
+                intermediateList.Add(elem);
+                node = elem;
+            }
+            else
+            {
+                node = child;
+            }
         }
         var leaf = node.GetType().GetProperty(segments[^1])!;
         var list = leaf.GetValue(node) ?? Activator.CreateInstance(leaf.PropertyType)!;

@@ -1064,7 +1064,12 @@ public sealed class ManagementApi : IHostedService, IDisposable
 
         // Reject unknown subscription names at the boundary — a stored typo silently
         // served zero prefixes from that list forever, with no signal on either side.
-        var unknownLists = FindUnknownSubscriptionNames(asnLists, _config);
+        if ((_config.PrefixCatalogs?.Count ?? 0) > 0)
+        {
+            using var primeBudget = CreateExternalFetchBudget();
+            await EnsureCatalogsPrimedWithinBudgetAsync(primeBudget.Token);
+        }
+        var unknownLists = FindUnknownSubscriptionNames(asnLists, _config, _prefixSources);
         if (unknownLists.Count > 0)
             return ApiResponse.Error(
                 $"Unknown list name(s): {SanitizeForLog(string.Join(", ", unknownLists))}. " +
@@ -1255,7 +1260,12 @@ public sealed class ManagementApi : IHostedService, IDisposable
         {
             if (FindDuplicateError(data.Lists, "lists", value => value) is { } duplicateLists)
                 return duplicateLists;
-            var unknown = FindUnknownSubscriptionNames(data.Lists, _config);
+            if ((_config.PrefixCatalogs?.Count ?? 0) > 0)
+            {
+                using var primeBudget = CreateExternalFetchBudget();
+                await EnsureCatalogsPrimedWithinBudgetAsync(primeBudget.Token);
+            }
+            var unknown = FindUnknownSubscriptionNames(data.Lists, _config, _prefixSources);
             if (unknown.Count > 0)
                 return ApiResponse.Error(
                     $"Unknown list name(s): {SanitizeForLog(string.Join(", ", unknown))}. " +
@@ -1642,12 +1652,17 @@ public sealed class ManagementApi : IHostedService, IDisposable
             });
         }
 
-        // Append the configured PrefixSources alongside the legacy RipeStat ASN-lists, reusing the
-        // same response shape. "Kind" is intentionally not exposed. One entry per source whatever
-        // its load state: the list is configuration, only the count needs a load, and a slow or
-        // hanging source must neither shrink the list nor hold the response for the whole budget.
+        // Append the configured PrefixSources (static + dynamically loaded PrefixCatalogs) alongside
+        // the legacy RipeStat ASN-lists, reusing the same response shape. "Kind" is intentionally not
+        // exposed. One entry per source whatever its load state: the list is configuration, only the
+        // count needs a load, and a slow or hanging source must neither shrink the list nor hold the
+        // response for the whole budget.
         var seen = lists.Select(l => l.Name).ToHashSet();
-        foreach (var source in _config.PrefixSources ?? [])
+        await EnsureCatalogsPrimedWithinBudgetAsync(ct);
+        var effectiveSources = _prefixSources.GetAllSources();
+        if (effectiveSources.Count == 0)
+            effectiveSources = _config.PrefixSources ?? [];
+        foreach (var source in effectiveSources)
         {
             if (!seen.Add(source.Name)) continue; // skip names already present (e.g. shared "ru")
 
@@ -1673,12 +1688,14 @@ public sealed class ManagementApi : IHostedService, IDisposable
             {
                 id = source.Name,
                 Name = source.Name,
+                displayName = source.DisplayName ?? source.Name,
                 Description = source.Description,
-                Country = (string?)null,
+                Country = source.Country,
                 Community = source.Community,
+                deprecatedCommunities = source.DeprecatedCommunities,
                 prefixCount = count ?? 0,
                 countError = count is null ? "Prefix count is unavailable: the source is not loaded yet." : null,
-                type = source.Kind == "asn" ? "asn" : "list"
+                type = source.Type ?? (source.Kind == "asn" ? "asn" : "list")
             });
         }
 
@@ -1688,6 +1705,27 @@ public sealed class ManagementApi : IHostedService, IDisposable
                 ExternalFetchBudget.TotalSeconds);
 
         return ApiResponse.Ok(result);
+    }
+
+    /// <summary>
+    /// Primes configured <c>PrefixCatalogs</c> off any lock within the caller's request budget.
+    /// Budget exhaustion degrades to the currently loaded snapshot so API handlers still return a
+    /// partial response (or validate against available sources); server shutdown still propagates.
+    /// </summary>
+    private async Task EnsureCatalogsPrimedWithinBudgetAsync(CancellationToken ct)
+    {
+        if ((_config.PrefixCatalogs?.Count ?? 0) == 0)
+            return;
+        try
+        {
+            await _prefixSources.EnsureCatalogsPrimedAsync(ct);
+        }
+        catch (OperationCanceledException) when (!_shutdownCts.IsCancellationRequested)
+        {
+            _logger.LogWarning(
+                "Catalog priming exceeded the {Seconds:0}s external-fetch budget — continuing with currently loaded sources.",
+                ExternalFetchBudget.TotalSeconds);
+        }
     }
 
     /// <summary>
@@ -1986,7 +2024,8 @@ public sealed class ManagementApi : IHostedService, IDisposable
     /// the unknown names, or an empty list when every name resolves against the configured
     /// <c>RipeStat.AsnLists</c> or <c>PrefixSources</c>.
     /// </summary>
-    internal static IReadOnlyList<string> FindUnknownSubscriptionNames(IEnumerable<string> names, AppConfig config)
+    internal static IReadOnlyList<string> FindUnknownSubscriptionNames(
+        IEnumerable<string> names, AppConfig config, IPrefixSourceService? prefixSources = null)
     {
         var known = new HashSet<string>(StringComparer.Ordinal);
         if (config.RipeStat?.AsnLists is { } lists)
@@ -1994,6 +2033,9 @@ public sealed class ManagementApi : IHostedService, IDisposable
                 known.Add(l.Name);
         foreach (var source in config.PrefixSources ?? []) // YAML null = no sources
             known.Add(source.Name);
+        if (prefixSources is not null)
+            foreach (var source in prefixSources.GetAllSources())
+                known.Add(source.Name);
         return names.Where(n => !known.Contains(n)).Distinct(StringComparer.Ordinal).ToList();
     }
 
