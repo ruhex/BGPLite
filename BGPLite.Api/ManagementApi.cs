@@ -1684,6 +1684,8 @@ public sealed class ManagementApi : IHostedService, IDisposable
                     _countRetryAt[source.Name] = Environment.TickCount64 + (long)PerCountRetryAfter.TotalMilliseconds;
             }
 
+            var hasUpdatedAt = _prefixSources.TryGetLastModified(source.Name, out var updatedAt);
+
             result.Add(new
             {
                 id = source.Name,
@@ -1695,6 +1697,7 @@ public sealed class ManagementApi : IHostedService, IDisposable
                 deprecatedCommunities = source.DeprecatedCommunities,
                 prefixCount = count ?? 0,
                 countError = count is null ? "Prefix count is unavailable: the source is not loaded yet." : null,
+                updatedAt = hasUpdatedAt ? updatedAt.UtcDateTime.ToString("O") : null,
                 type = source.Type ?? (source.Kind == "asn" ? "asn" : "list")
             });
         }

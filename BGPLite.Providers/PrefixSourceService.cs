@@ -400,6 +400,23 @@ public sealed class PrefixSourceService : IPrefixSourceService
         return false;
     }
 
+    /// <inheritdoc />
+    public bool TryGetLastModified(string name, out DateTimeOffset lastModified)
+    {
+        if (TryGetSource(name, out var currentSource)
+            && _cache.TryGetValue(name, out var entry)
+            && !entry.Negative
+            && string.Equals(entry.SourceKey, GetSourceCacheKey(currentSource!), StringComparison.Ordinal))
+        {
+            lastModified = entry.LastModified
+                ?? entry.LastChangedAt
+                ?? new DateTimeOffset(entry.CachedAt, TimeSpan.Zero);
+            return true;
+        }
+        lastModified = default;
+        return false;
+    }
+
     /// <summary>
     /// Loads <paramref name="source"/> through the cache, returning the prefix list plus whether the
     /// content actually changed on this load. <paramref name="forceRefresh"/> bypasses the TTL
@@ -492,7 +509,11 @@ public sealed class PrefixSourceService : IPrefixSourceService
             // not positional; see SamePrefixes and AsnPrefixProvider).
             var previousList = (stale is not null && !stale.Negative) ? stale.List : null;
             changed = previousList is null || !SamePrefixes(previousList, result.Prefixes);
-            _cache[source.Name] = new CacheEntry(result.Prefixes, now, false, result.ETag, result.LastModified, sourceKey);
+            var lastChangedAt = changed || stale?.LastChangedAt is null
+                ? new DateTimeOffset(now, TimeSpan.Zero)
+                : stale.LastChangedAt;
+            _cache[source.Name] = new CacheEntry(
+                result.Prefixes, now, false, result.ETag, result.LastModified, sourceKey, lastChangedAt);
             loaded = result.Prefixes;
         }
         finally
@@ -676,12 +697,13 @@ public sealed class PrefixSourceService : IPrefixSourceService
         string? ETag,
         DateTimeOffset? LastModified);
 
-    /// <summary>Cache entry with ETag/Last-Modified and fetch-identity key for conditional re-fetches.</summary>
+    /// <summary>Cache entry with ETag/Last-Modified, fetch-identity key, and last content-change timestamp.</summary>
     private sealed record CacheEntry(
         IReadOnlyList<IpPrefix> List,
         DateTime CachedAt,
         bool Negative,
         string? ETag = null,
         DateTimeOffset? LastModified = null,
-        string? SourceKey = null);
+        string? SourceKey = null,
+        DateTimeOffset? LastChangedAt = null);
 }

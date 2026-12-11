@@ -24,7 +24,7 @@ namespace BGPLite;
 /// same host (GitHub rate limits, RIPEstat 429s).
 /// </para>
 /// <para>
-/// Disabled by default. Enable via <c>AutoRefresh: Enabled: true</c> in config.
+/// Enabled by default (600s ETag/304 interval). Disable via <c>AutoRefresh: Enabled: false</c> in config.
 /// </para>
 /// </summary>
 internal sealed class PrefixAutoRefreshService : IHostedService, IDisposable
@@ -126,8 +126,11 @@ internal sealed class PrefixAutoRefreshService : IHostedService, IDisposable
 
                 if (changed.Count > 0)
                 {
-                    _logger.LogInformation("Auto-refresh: {Count} sources changed — refreshing peers", changed.Count);
-                    await _sessionManager.RefreshAllEstablishedAsync();
+                    _logger.LogInformation("Auto-refresh: {Count} source(s) changed — refreshing affected peers", changed.Count);
+                    if (changed.Contains("__catalog__"))
+                        await _sessionManager.RefreshAllEstablishedAsync();
+                    else
+                        await _sessionManager.RefreshPeersUsingSourcesAsync(changed);
                 }
                 else
                 {

@@ -63,6 +63,17 @@ public interface IPrefixSourceService
     bool TryGetCached(string name, out IReadOnlyList<IpPrefix>? prefixes);
 
     /// <summary>
+    /// Non-blocking read of the last-known update timestamp for <paramref name="name"/>: prefers
+    /// the upstream HTTP <c>Last-Modified</c> (or local file mtime) when present, falling back to
+    /// the UTC timestamp when cached content last changed. Returns <c>false</c> when never loaded.
+    /// </summary>
+    bool TryGetLastModified(string name, out DateTimeOffset lastModified)
+    {
+        lastModified = default;
+        return false;
+    }
+
+    /// <summary>
     /// Returns the effective ordered list of all configured prefix sources (static
     /// <c>PrefixSources</c> merged with entries imported from <c>PrefixCatalogs</c>).
     /// </summary>

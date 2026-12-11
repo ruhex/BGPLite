@@ -716,6 +716,54 @@ public sealed class BgpServer : IHostedService, ISessionManager, IDisposable
     }
 
     /// <summary>
+    /// Refreshes only those established sessions whose configured subscriptions (or default/RU
+    /// fallback) intersect <paramref name="changedSources"/>. Falls back to
+    /// <see cref="RefreshAllEstablishedAsync"/> when the source set is empty or includes a
+    /// catalog-wide structural change.
+    /// </summary>
+    public async Task RefreshPeersUsingSourcesAsync(IReadOnlyCollection<string> changedSources)
+    {
+        if (changedSources is null || changedSources.Count == 0 || changedSources.Contains("__catalog__"))
+        {
+            await RefreshAllEstablishedAsync();
+            return;
+        }
+
+        var established = _sessions.Values.Where(s => s.IsEstablished).ToList();
+        if (established.Count == 0) return;
+
+        var changedSet = new HashSet<string>(changedSources, StringComparer.Ordinal);
+        var defaultSource = _config.DefaultPrefixSource;
+        var affected = 0;
+        var failures = 0;
+
+        var tasks = established.Select(async session =>
+        {
+            try
+            {
+                if (!await session.IsAffectedBySourcesAsync(changedSet, defaultSource))
+                    return;
+                Interlocked.Increment(ref affected);
+                await session.RefreshRoutesAsync();
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Interlocked.Increment(ref failures);
+                _logger.LogWarning(ex, "Auto-refresh: failed to refresh session {Peer}", session.Peer);
+            }
+        }).ToArray();
+
+        await Task.WhenAll(tasks);
+
+        if (affected > 0)
+            _logger.LogInformation(
+                "Auto-refresh: refreshed {Affected}/{Total} established session(s) for changed source(s) [{Sources}]",
+                affected, established.Count, string.Join(", ", changedSet));
+        if (failures > 0)
+            _logger.LogWarning("Auto-refresh: {Failed}/{Total} sessions failed to refresh", failures, affected);
+    }
+
+    /// <summary>
     /// Idempotent — a second call is a no-op, not a double-release. The composition root registers
     /// this one instance under three descriptors (the <c>BgpServer</c> singleton, the hosted
     /// service, and <c>ISessionManager</c>), and <c>ServiceProviderEngineScope.CaptureDisposable</c>

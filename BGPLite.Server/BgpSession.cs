@@ -45,8 +45,11 @@ public sealed class BgpSession : IBgpSessionHandler, IDisposable
 
     // Refresh debounce: 0 = idle, 1 = a refresh cycle is executing; late requesters set
     // _refreshPending and the running cycle performs one coalesced extra lap for them.
+    // _fullReadvertisePending distinguishes RFC 2918 ROUTE-REFRESH (must re-advertise all current
+    // routes) from normal source/config refreshes (incremental diff).
     private int _refreshRunning;
     private volatile bool _refreshPending;
+    private volatile bool _fullReadvertisePending;
     private Action? _refreshExitWindowProbe;
     private Action? _dumpStopRequestedProbe;
 
@@ -143,8 +146,56 @@ public sealed class BgpSession : IBgpSessionHandler, IDisposable
     public void MarkSilentClose() =>
         _protocol.MarkSilentClose();
 
-    /// <summary>Schedules a coalesced route refresh, with at most one active and one pending cycle per session.</summary>
-    public async Task RefreshRoutesAsync(CancellationToken ct = default)
+    /// <summary>
+    /// Determines whether this session's outbound routes depend on any source in
+    /// <paramref name="changedSources"/> so fleet refreshes only touch affected peers.
+    /// Returns <c>true</c> conservatively when no peer store is configured or lookup fails.
+    /// </summary>
+    internal async Task<bool> IsAffectedBySourcesAsync(
+        IReadOnlySet<string> changedSources,
+        string? defaultPrefixSource,
+        CancellationToken ct = default)
+    {
+        if (changedSources.Count == 0 || _peerStore is null)
+            return true;
+
+        try
+        {
+            var view = await _peerStore.LoadPeerRoutingViewAsync(_peerConfig.Address, RemoteAsn, ct);
+            var isUnconfiguredOrDefaultOnly = view is null
+                || (view.Subscriptions.Count == 0
+                    && view.CustomPrefixes.Count == 0
+                    && view.CustomAsns.Count == 0
+                    && view.UserSources.Count == 0);
+
+            if (isUnconfiguredOrDefaultOnly)
+            {
+                return string.IsNullOrWhiteSpace(defaultPrefixSource)
+                    ? changedSources.Contains("ru")
+                    : changedSources.Contains(defaultPrefixSource);
+            }
+
+            foreach (var sub in view!.Subscriptions)
+                if (changedSources.Contains(sub))
+                    return true;
+
+            return false;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex,
+                "Could not inspect subscriptions for {Peer} during targeted refresh — refreshing conservatively",
+                _peer);
+            return true;
+        }
+    }
+
+    /// <summary>Schedules a coalesced incremental route refresh, with at most one active and one pending cycle per session.</summary>
+    public Task RefreshRoutesAsync(CancellationToken ct = default) =>
+        RefreshRoutesCoreAsync(ct, forceFullReadvertise: false);
+
+    private async Task RefreshRoutesCoreAsync(CancellationToken ct, bool forceFullReadvertise)
     {
         if (ct == default)
         {
@@ -154,6 +205,9 @@ public sealed class BgpSession : IBgpSessionHandler, IDisposable
         }
 
         if (!IsEstablished) return;
+
+        if (forceFullReadvertise)
+            _fullReadvertisePending = true;
 
         // Dekker flag-then-CAS / Exchange-then-recheck closes the debounce exit-window race.
         _refreshPending = true;
@@ -319,8 +373,9 @@ public sealed class BgpSession : IBgpSessionHandler, IDisposable
     ValueTask IBgpSessionHandler.OnRouteRefreshRequestedAsync(
         BgpSessionContext context, ushort afi, byte safi, CancellationToken cancellationToken)
     {
-        // Run the re-announcement OFF the read loop so KEEPALIVEs keep flowing.
-        _ = Task.Run(() => RefreshInBackgroundAsync(cancellationToken), CancellationToken.None);
+        // RFC 2918 ROUTE-REFRESH requires a full re-advertisement of all current routes; run OFF
+        // the read loop so KEEPALIVEs keep flowing.
+        _ = Task.Run(() => RefreshInBackgroundAsync(cancellationToken, forceFullReadvertise: true), CancellationToken.None);
         return ValueTask.CompletedTask;
     }
 
@@ -469,14 +524,14 @@ public sealed class BgpSession : IBgpSessionHandler, IDisposable
         }
 
         if (_refreshPending && !ct.IsCancellationRequested)
-            _ = Task.Run(() => RefreshInBackgroundAsync(ct), CancellationToken.None);
+            _ = Task.Run(() => RefreshInBackgroundAsync(ct, forceFullReadvertise: false), CancellationToken.None);
     }
 
-    private async Task RefreshInBackgroundAsync(CancellationToken ct)
+    private async Task RefreshInBackgroundAsync(CancellationToken ct, bool forceFullReadvertise = false)
     {
         try
         {
-            await RefreshRoutesAsync(ct);
+            await RefreshRoutesCoreAsync(ct, forceFullReadvertise);
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
@@ -496,12 +551,13 @@ public sealed class BgpSession : IBgpSessionHandler, IDisposable
 
         try
         {
+            var fullReadvertise = _fullReadvertisePending;
+            _fullReadvertisePending = false;
             _logger.LogInformation("Refreshing routes for {Peer}", _peer);
             var routes = await ResolveOutboundRoutesAsync();
             if (routes is null)
                 return;
-            await WithdrawAllAsync();
-            await SendResolvedRoutesAsync(routes);
+            await ReconcileResolvedRoutesAsync(routes, fullReadvertise);
         }
         catch (OperationCanceledException) { }
         catch (IOException ex)
@@ -524,11 +580,17 @@ public sealed class BgpSession : IBgpSessionHandler, IDisposable
         }
     }
 
-    private async Task WithdrawAllAsync()
+    private async Task ReconcileResolvedRoutesAsync(List<Route> routes, bool forceReadvertiseAll)
     {
-        var result = await _protocol.WithdrawAllAsync(_metrics.UpdateSent);
-        if (result.PrefixesWithdrawn > 0)
-            _logger.LogInformation("Withdrawn {Count} routes from {Peer}", result.PrefixesWithdrawn, _peer);
+        var nextHop = BgpConstants.IPAddressToUint(_bgpConfig.GetRouterIdAddress());
+        var outbound = PrepareOutboundRoutes(routes);
+        var result = await _protocol.ReconcileAnnouncementsAsync(
+            nextHop, NextHopIpv6, outbound, forceReadvertiseAll, _metrics.UpdateSent);
+
+        if (result.Withdrawn.PrefixesWithdrawn > 0)
+            _logger.LogInformation("Withdrawn {Count} routes from {Peer}", result.Withdrawn.PrefixesWithdrawn, _peer);
+
+        LogSendOutcome(result.Announced);
     }
 
     private async Task SendAllRoutesAsync()
@@ -605,8 +667,11 @@ public sealed class BgpSession : IBgpSessionHandler, IDisposable
             ? BgpConstants.ToUInt128(v6)
             : null;
 
-    private async Task SendRoutesAsync(uint nextHop, List<Route> routes)
+    private BgpOutboundRoute[] PrepareOutboundRoutes(List<Route> routes)
     {
+        if (routes.Count == 0)
+            return [];
+
         var aggregated = _prefixAggregator.Aggregate(routes);
         var deduped = MergeDuplicatePrefixes(aggregated);
         if (_logger.IsEnabled(LogLevel.Information) && (aggregated.Count != routes.Count || deduped.Count != aggregated.Count))
@@ -622,9 +687,18 @@ public sealed class BgpSession : IBgpSessionHandler, IDisposable
                 r.Communities,
                 r.LargeCommunities);
         }
+        return outbound;
+    }
 
+    private async Task SendRoutesAsync(uint nextHop, List<Route> routes)
+    {
+        var outbound = PrepareOutboundRoutes(routes);
         var result = await _protocol.SendAnnouncementsAsync(nextHop, NextHopIpv6, outbound, _metrics.UpdateSent);
+        LogSendOutcome(result);
+    }
 
+    private void LogSendOutcome(OutboundSendResult result)
+    {
         if (result.SuppressedV6Count > 0)
         {
             if (result.V6SuppressionReason == Ipv6SuppressionReason.NotNegotiated && !_v6SuppressedNoMpWarned)
@@ -650,7 +724,8 @@ public sealed class BgpSession : IBgpSessionHandler, IDisposable
                 _peer, drop.FrameSize, BgpConstants.MaxMessageSize, drop.PrefixCount);
         }
 
-        _logger.LogInformation("UpdateSent {Count} routes to {Peer}", result.PrefixesSent, _peer);
+        if (result.PrefixesSent > 0)
+            _logger.LogInformation("UpdateSent {Count} routes to {Peer}", result.PrefixesSent, _peer);
     }
 
     private async Task SendEndOfRibAsync()

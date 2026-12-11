@@ -273,14 +273,15 @@ public class BgpSessionV6AdvertiseTests
             await Task.Delay(TimeSpan.FromMilliseconds(10));
         Assert.True(initial > 0);
 
-        // Three API-shaped refreshes — each is a full route send that meets the same suppressed routes.
+        // Three incremental refreshes — each adds a distinct IPv4 route outside 10.0.0.0/8 and still meets the same suppressed IPv6 route.
         for (var round = 0; round < 3; round++)
         {
+            routeTable.AddOrUpdate(new Route { Prefix = 0x0B000000u + (uint)(round << 16), PrefixLength = 16, NextHop = 1 });
             var before = CountUpdates(conn);
             await session.RefreshRoutesAsync();
             for (var i = 0; i < 300 && CountUpdates(conn) <= before; i++)
                 await Task.Delay(TimeSpan.FromMilliseconds(10));
-            Assert.True(CountUpdates(conn) > before, $"refresh {round} must re-advertise");
+            Assert.True(CountUpdates(conn) > before, $"refresh {round} must advertise the added IPv4 prefix");
         }
 
         var warnings = logger.Entries.Where(e => e.Level == LogLevel.Warning && e.Message.Contains("Suppressing", StringComparison.Ordinal)).ToList();
@@ -316,7 +317,10 @@ public class BgpSessionV6AdvertiseTests
         // Let the initial dump finish (its MP_REACH UPDATE is the completion signal) — a refresh
         // racing the dump would withdraw a half-filled mirror and prove nothing.
         await SentUpdatesAsync(conn, u => u.MpReachV6 is not null);
-        await session.RefreshRoutesAsync(); // withdraw-all + resend against the same table
+        // Remove both routes so the incremental refresh withdraws each via its own family encoding.
+        routeTable.Remove(V6PrefixNet, 48, isIpv4: false);
+        routeTable.Remove(0x0A000000, 8, isIpv4: true);
+        await session.RefreshRoutesAsync();
 
         var updates = await SentUpdatesAsync(conn, u => u.MpUnreachV6 is { Count: > 0 });
         Assert.True(updates.Any(u => u.MpUnreachV6 is { Count: > 0 }),
