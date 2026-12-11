@@ -10,9 +10,9 @@ namespace BGPLite.Configuration;
 /// </summary>
 public sealed class AutoRefreshConfig
 {
-    /// <summary>Master switch. When false (default), no background timer runs.</summary>
+    /// <summary>Master switch. Enabled by default so ETag/304 prefix updates push incrementally to peers; set false to disable.</summary>
     [YamlMember(Alias = "Enabled")]
-    public bool Enabled { get; init; }
+    public bool Enabled { get; init; } = true;
 
     /// <summary>How often to check sources that support ETag/Last-Modified (304 = ~1 KB per check).
     /// Default 10 minutes — 304 checks are cheap.</summary>

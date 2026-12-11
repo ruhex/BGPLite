@@ -16,6 +16,15 @@ public interface ISessionManager
     Task RefreshAllEstablishedAsync();
 
     /// <summary>
+    /// Refreshes only those established sessions whose configured subscriptions (or default/RU
+    /// fallback) intersect <paramref name="changedSources"/>. Defaults to
+    /// <see cref="RefreshAllEstablishedAsync"/> for implementations that do not inspect peer
+    /// subscriptions.
+    /// </summary>
+    Task RefreshPeersUsingSourcesAsync(IReadOnlyCollection<string> changedSources) =>
+        RefreshAllEstablishedAsync();
+
+    /// <summary>
     /// Terminates all live BGP sessions for the peer identified by (ip, asn): established
     /// sessions are sent exactly one Cease (Administrative Reset) NOTIFICATION, then every matching
     /// session's connection is disposed — the peer's advertised routes are withdrawn by the normal

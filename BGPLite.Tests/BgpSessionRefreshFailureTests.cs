@@ -89,13 +89,14 @@ public class BgpSessionRefreshFailureTests
     }
 
     /// <summary>
-    /// Control for the reordering: a healthy refresh still withdraws before it re-announces, and
-    /// both halves still reach the wire in that order.
+    /// Control for the reordering: a healthy refresh with a replaced route withdraws the old
+    /// prefix before announcing the new one, and both halves reach the wire in that order.
     /// </summary>
     [Fact]
     public async Task RefreshRoutes_HealthyBuild_StillWithdrawsThenReannounces()
     {
-        var (session, run, conn) = await EstablishAsync(new StubRouteAssembler([TestRoute()]));
+        var secondRoute = new Route { Prefix = 0x0B000000, PrefixLength = 8, IsIpv4 = true, NextHop = 0x7F000001 };
+        var (session, run, conn) = await EstablishAsync(new SwitchingRouteAssembler([TestRoute()], [secondRoute]));
         var beforeRefresh = conn.Sent.Count;
 
         await session.RefreshRoutesAsync();
@@ -127,12 +128,13 @@ public class BgpSessionRefreshFailureTests
         try { await run.WaitAsync(TimeSpan.FromSeconds(2)); } catch (TimeoutException) { }
     }
 
-    /// <summary>Serves a fixed route set — the healthy control.</summary>
-    private sealed class StubRouteAssembler(List<Route> routes) : IRouteAssembler
+    /// <summary>Serves <paramref name="first"/> on the initial dump and <paramref name="subsequent"/> on refreshes.</summary>
+    private sealed class SwitchingRouteAssembler(List<Route> first, List<Route> subsequent) : IRouteAssembler
     {
+        private int _calls;
         public Task<List<Route>> BuildOutboundRoutesAsync(
             string peerIp, uint remoteAsn, PeerConfig filterPeerConfig, string peerLabel, CancellationToken ct)
-            => Task.FromResult(new List<Route>(routes));
+            => Task.FromResult(new List<Route>(Interlocked.Increment(ref _calls) == 1 ? first : subsequent));
     }
 
     /// <summary>

@@ -17,9 +17,9 @@ namespace BGPLite.Tests;
 /// </summary>
 public class BgpSessionInitialDumpRefreshTests
 {
-    private static Route TestRoute() => new()
+    private static Route TestRoute(uint prefix = 0x0A000000) => new()
     {
-        Prefix = 0x0A000000,   // 10.0.0.0/8
+        Prefix = prefix,
         PrefixLength = 8,
         IsIpv4 = true,
         NextHop = 0x7F000001
@@ -43,7 +43,8 @@ public class BgpSessionInitialDumpRefreshTests
         public async Task<List<Route>> BuildOutboundRoutesAsync(
             string peerIp, uint remoteAsn, PeerConfig filterPeerConfig, string peerLabel, CancellationToken ct)
         {
-            if (Interlocked.Increment(ref _calls) == 1 && Session is not null)
+            var call = Interlocked.Increment(ref _calls);
+            if (call == 1 && Session is not null)
             {
                 for (var i = 0; i < requests; i++)
                 {
@@ -58,11 +59,11 @@ public class BgpSessionInitialDumpRefreshTests
                     }
                 }
             }
-            return [TestRoute()];
+            return [TestRoute(call == 1 ? 0x0A000000u : 0x0B000000u)];
         }
     }
 
-    /// <summary>Serves a fixed route set — the control.</summary>
+    /// <summary>Serves 10.0.0.0/8 on the initial dump and 11.0.0.0/8 on subsequent refreshes.</summary>
     private sealed class StubRouteAssembler : IRouteAssembler
     {
         private int _calls;
@@ -71,8 +72,8 @@ public class BgpSessionInitialDumpRefreshTests
         public Task<List<Route>> BuildOutboundRoutesAsync(
             string peerIp, uint remoteAsn, PeerConfig filterPeerConfig, string peerLabel, CancellationToken ct)
         {
-            Interlocked.Increment(ref _calls);
-            return Task.FromResult(new List<Route> { TestRoute() });
+            var call = Interlocked.Increment(ref _calls);
+            return Task.FromResult(new List<Route> { TestRoute(call == 1 ? 0x0A000000u : 0x0B000000u) });
         }
     }
 

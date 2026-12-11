@@ -3,8 +3,11 @@ using BGPLite.Routing;
 
 namespace BGPLite.Server;
 
-/// <summary>Outbound routes plus whether every configured source resolved without failure.</summary>
-public sealed record RouteAssemblyResult(List<Route> Routes, bool Complete);
+/// <summary>
+/// Outbound routes plus whether every configured source resolved without failure and whether
+/// the build consumed the RU/default prefix source (directly or via zero-route fallback).
+/// </summary>
+public sealed record RouteAssemblyResult(List<Route> Routes, bool Complete, bool UsedDefaultSource = false);
 
 /// <summary>
 /// Resolves the outbound route set for one peer — "which prefixes does this peer get" — without

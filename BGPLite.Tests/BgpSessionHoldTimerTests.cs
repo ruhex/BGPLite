@@ -746,8 +746,9 @@ public class BgpSessionHoldTimerTests
         Assert.True(conn.Sent.Count >= 3, "initial route dump must have been sent");
         await session.InitialDumpCompleted.WaitAsync(TimeSpan.FromSeconds(5));
 
-        // Freeze writes, then start a refresh — its withdraw UPDATE acquires _sendLock and parks
-        // inside WriteAsync: the slow-peer holder.
+        // Mutate the table, freeze writes, then start a refresh — its incremental withdraw UPDATE
+        // acquires _sendLock and parks inside WriteAsync: the slow-peer holder.
+        table.Remove(0x0A000000, 8);
         conn.BlockWrites();
         var refreshTask = Task.Run(() => session.RefreshRoutesAsync());
         await conn.WriteEntered.WaitAsync(TimeSpan.FromSeconds(5));

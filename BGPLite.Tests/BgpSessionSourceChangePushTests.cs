@@ -55,9 +55,10 @@ public sealed class BgpSessionSourceChangePushTests : IDisposable
             null!);   // the HTTP provider is only on the per-peer user-source path
         var store = new PeerStore(new StaticOptionsFactory(new DbContextOptionsBuilder<BgpDbContext>().UseSqlite(_connection).Options));
         await store.SavePeerConfigurationAsync("127.0.0.1", 65002, null, ["apple"], [], []);
-        var assembler = new RouteAssembler(
+        var innerAssembler = new RouteAssembler(
             prefixes, store, new ConfigCommunityResolver(config, config.Bgp),
             AllowAllFilter.Instance, config, config.Bgp, NullLogger<RouteAssembler>.Instance);
+        var assembler = new CountingRouteAssembler(innerAssembler);
 
         var conn = new ScriptedConnection();
         session = new BgpSession(
@@ -81,10 +82,12 @@ public sealed class BgpSessionSourceChangePushTests : IDisposable
                 "the dump must advertise although the push never completes");   // pre-fix: the dump waits for the push
 
             // The lap the push asks of this session is not lost: deferred behind the dump, or
-            // started after it, it withdraws and re-announces the same prefix.
-            Assert.True(await SettledAsync(() => Updates().Any(u => u.WithdrawnRoutes.Count > 0)),
+            // started after it, it runs a second build (and emits no spurious withdrawal since
+            // the route set is unchanged).
+            Assert.True(await SettledAsync(() => assembler.Calls >= 2),
                 "the lap the push asks of the session must still run");
             Assert.Equal(1, session.AdvertisedPrefixCount);
+            Assert.DoesNotContain(Updates(), u => u.WithdrawnRoutes.Count > 0);
         }
         finally
         {
@@ -107,6 +110,19 @@ public sealed class BgpSessionSourceChangePushTests : IDisposable
                 await Task.Delay(10);
             }
             return false;
+        }
+    }
+
+    private sealed class CountingRouteAssembler(IRouteAssembler inner) : IRouteAssembler
+    {
+        private int _calls;
+        public int Calls => Volatile.Read(ref _calls);
+        public async Task<List<Route>> BuildOutboundRoutesAsync(
+            string peerIp, uint remoteAsn, PeerConfig filterPeerConfig, string peerLabel, CancellationToken ct)
+        {
+            var res = await inner.BuildOutboundRoutesAsync(peerIp, remoteAsn, filterPeerConfig, peerLabel, ct);
+            Interlocked.Increment(ref _calls);
+            return res;
         }
     }
 

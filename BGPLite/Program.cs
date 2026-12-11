@@ -166,9 +166,9 @@ builder.Services.AddSingleton(sp => new PrefixSourceService(
     sp.GetRequiredService<ILogger<PrefixSourceService>>(),
     onSourceChanged: async name =>
     {
-        // Push updated prefixes to all established peers. ISessionManager resolved lazily (registered
-        // later) — singletons are constructed on first use.
-        await sp.GetRequiredService<ISessionManager>().RefreshAllEstablishedAsync();
+        // Push updated prefixes only to established peers affected by this source.
+        // ISessionManager is resolved lazily (registered later) — singletons are constructed on first use.
+        await sp.GetRequiredService<ISessionManager>().RefreshPeersUsingSourcesAsync([name]);
     },
     catalogLoader: sp.GetRequiredService<PrefixCatalogLoader>()));
 builder.Services.AddSingleton<IPrefixSourceService>(sp => sp.GetRequiredService<PrefixSourceService>());
@@ -225,7 +225,7 @@ builder.Services.AddSingleton<IPrefixService>(sp =>
         // default source can no longer deadlock the fleet refresh it triggers.
         onSourceChanged: async name =>
         {
-            await sp.GetRequiredService<ISessionManager>().RefreshAllEstablishedAsync();
+            await sp.GetRequiredService<ISessionManager>().RefreshPeersUsingSourcesAsync([name]);
         },
         // The peer-supplied user-source path uses the retry-only client so its failures
         // cannot open the circuit breaker gating operator sources.
