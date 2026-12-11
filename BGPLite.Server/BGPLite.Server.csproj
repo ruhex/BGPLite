@@ -9,11 +9,11 @@
   <ItemGroup>
     <ProjectReference Include="..\BGPLite.Contracts\BGPLite.Contracts.csproj" />
     <ProjectReference Include="..\BGPLite.Configuration\BGPLite.Configuration.csproj" />
-    <ProjectReference Include="..\BGPLite.Protocol\BGPLite.Protocol.csproj" />
     <ProjectReference Include="..\BGPLite.Routing\BGPLite.Routing.csproj" />
   </ItemGroup>
 
   <ItemGroup>
+    <PackageReference Include="BGPLite.Protocol" Version="0.1.0" />
     <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" Version="10.0.11" />
     <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.11" />
   </ItemGroup>

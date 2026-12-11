@@ -35,13 +35,12 @@ Direct references (from the `.csproj` files):
 | Project | References | External packages |
 |---|---|---|
 | `BGPLite.Contracts` | — (dependency-free leaf) | — |
-| `BGPLite.Protocol` | — (BCL-only leaf) | — |
-| `BGPLite.Configuration` | Protocol (CommunityCodec for config validation, #327) | YamlDotNet |
-| `BGPLite.Routing` | Configuration, Protocol | — |
-| `BGPLite.Providers` | Contracts, Configuration, Protocol | M.E.Hosting.Abstractions, M.E.Http(+Resilience), Logging.Abstractions |
-| `BGPLite.Server` | Contracts, Configuration, Protocol, Routing | M.E.Hosting.Abstractions, Logging.Abstractions |
+| `BGPLite.Configuration` | — | `BGPLite.Protocol`, YamlDotNet |
+| `BGPLite.Routing` | Configuration | `BGPLite.Protocol` |
+| `BGPLite.Providers` | Contracts, Configuration | `BGPLite.Protocol`, M.E.Hosting.Abstractions, M.E.Http(+Resilience), Logging.Abstractions |
+| `BGPLite.Server` | Contracts, Configuration, Routing | `BGPLite.Protocol`, M.E.Hosting.Abstractions, Logging.Abstractions |
 | `BGPLite.Api` | Contracts, Configuration, Providers, Routing | EF Core Sqlite, System.Threading.RateLimiting |
-| `BGPLite` (app) | all of the above | M.E.Hosting, EF Design (build-time) |
+| `BGPLite` (app) | all of the above | `BGPLite.Protocol`, M.E.Hosting, EF Design (build-time) |
 
 Notable forbidden edges (subset): `Api → Server` (removed by #230 — the HTTP layer must not see
 FSM/transport types), `Providers → Server` (#88), anything → `Contracts`/`Protocol` (leaves stay
@@ -61,11 +60,11 @@ leaves).
 
 | Layer | Owns | Must not |
 |---|---|---|
-| `BGPLite.Protocol` | message codecs (OPEN/UPDATE/KEEPALIVE/NOTIFICATION/ROUTE_REFRESH), attribute/codec validation, OPEN negotiation, FSM state enum | reference any BGPLite.* project or package |
+| `BGPLite.Protocol` *(NuGet: `ruhex/BGPLite.Protocol`)* | message codecs (OPEN/UPDATE/KEEPALIVE/NOTIFICATION/ROUTE_REFRESH), attribute/codec validation, OPEN negotiation, FSM state enum, `Session` engine (`BgpProtocolSession`, `BgpFrameChannel`, `BgpOutboundUpdateWriter`, `IBgpSessionHandler`, `IBgpSessionDiagnostics`), `Transport` (`IBgpConnection`, `SocketBgpConnection`, `TcpMd5`) | reference any BGPLite.* project or external NuGet package |
 | `BGPLite.Contracts` | `IPeerStore`, `ISessionManager`, `IPrefixService`, peer DTOs (`PeerInfo`, `PeerRoutingView`, `CustomSourceView`), `BgpMetrics` | expose EF entities, transport types, or persistence semantics |
 | `BGPLite.Configuration` | YAML models + `ConfigLoader`, fail-loud `Validate()` | know about the server runtime |
 | `BGPLite.Routing` | `RouteTable` (owner-tagged entries), `IRouteFilter`, `ExactUnionPrefixAggregator` | do I/O |
-| `BGPLite.Server` | TCP accept loop, `BgpSession` FSM/timers, route assembly (`RouteAssembler`, `SharedTableRouteAssembler`), transport seam (`IBgpConnection`) | touch EF/HTTP directly |
+| `BGPLite.Server` | TCP accept loop, route-server `BgpSession` adapter over `BgpProtocolSession` (`RouteServerErrorPolicy`, `LoggerBgpSessionDiagnostics`), route assembly (`RouteAssembler`, `SharedTableRouteAssembler`) | touch EF/HTTP directly |
 | `BGPLite.Providers` | RIPEstat client, file/HTTP/ASN prefix sources, `PrefixService` caches | reference Server |
 | `BGPLite.Api` | `ManagementApi` (raw `HttpListener`), `PeerStore` + EF Core entities/migrations | reference Server |
 | `BGPLite` (app) | `Program.cs` composition root, hosted services (seeding, auto-refresh, config reload) | contain business logic |
@@ -98,10 +97,7 @@ leaves).
 
 ## Data flow
 
-Inbound: `BgpServer` accepts → `BgpSessionFactory` → `BgpSession.RunAsync` FSM → `HandleUpdateAsync`
-validates via `UpdateCodec.ParseRouteAttributes` (RFC 7606 pipeline) → accepted NLRI lands in the
-shared `RouteTable` owned by that session (`owner: this`, #289). On any transition out of
-Established the session's entries are flushed (`RemoveAllOwnedBy`, #313/#314).
+Inbound: `BgpServer` accepts → `BgpSessionFactory` → `BgpSession.RunAsync` (delegates FSM, framing, timers, and RFC 7606 validation to `BgpProtocolSession`) → `IBgpSessionHandler.OnUpdateReceivedAsync` → accepted NLRI lands in the shared `RouteTable` owned by that session (`owner: this`, #289). On any transition out of Established the session's entries are flushed (`RemoveAllOwnedBy`, #313/#314).
 
 Outbound: `SendAllRoutesAsync` → `RouteAssembler.BuildOutboundRoutesAsync` (per-peer subscriptions /
 custom prefixes / custom ASNs / user URL sources, filtered by `IRouteFilter`) → `ExactUnionPrefixAggregator`

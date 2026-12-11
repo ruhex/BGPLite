@@ -1,3 +1,4 @@
+using BGPLite.Protocol.Transport;
 using BGPLite.Api;
 using BGPLite.Configuration;
 using BGPLite.Contracts;

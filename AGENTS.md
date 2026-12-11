@@ -30,8 +30,7 @@ The dependency matrix, layer responsibilities, composition-root wiring, seams, a
 |---|---|
 | `BGPLite/` | application entrypoint and DI wiring |
 | `BGPLite.Contracts/` | shared contracts: IPeerStore, ISessionManager, IPrefixService, peer DTOs, BgpMetrics (dependency-free leaf) |
-| `BGPLite.Protocol/` | BGP message encoding/decoding, FSM states, capabilities, path attributes (pure leaf: BCL-only, no BGPLite.* refs, no packages — enforced by `LayeringTests`) |
-| `BGPLite.Server/` | TCP listener, BGP session FSM, timers, route assembly |
+| `BGPLite.Server/` | TCP listener, route-server `BgpSession` adapter (`IBgpSessionHandler` + `RouteServerErrorPolicy`), route assembly (consumes `BGPLite.Protocol` NuGet package from `ruhex/BGPLite.Protocol`) |
 | `BGPLite.Routing/` | route table, route filters, community-based filtering, prefix aggregation |
 | `BGPLite.Configuration/` | YAML config models and loading |
 | `BGPLite.Api/` | HTTP management API endpoints, SQLite peer store, EF Core entities |

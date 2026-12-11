@@ -8,6 +8,7 @@ using System.Text.Json.Serialization;
 using BGPLite.Api.Entities;
 using BGPLite.Configuration;
 using BGPLite.Protocol;
+using BGPLite.Protocol.Transport;
 using BGPLite.Providers;
 using BGPLite.Routing;
 using Microsoft.Extensions.Hosting;

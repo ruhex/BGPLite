@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Sockets;
 using BGPLite.Configuration;
 using BGPLite.Contracts;
+using BGPLite.Protocol.Transport;
 using BGPLite.Routing;
 using BGPLite.Server;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -30,29 +31,6 @@ public class TcpMd5Tests
         Assert.False(TcpMd5.IsValidPassword(""));
         Assert.False(TcpMd5.IsValidPassword(new string('x', 81)));  // 81 bytes > tcpm_key[80]
         Assert.False(TcpMd5.IsValidPassword(new string('é', 41)));  // 82 UTF-8 bytes
-    }
-
-    /// <summary>
-    /// The sockaddr carries the KERNEL's address family, not .NET's (Winsock-derived) enum
-    /// value: Linux wants AF_INET6 = 10, but (byte)AddressFamily.InterNetworkV6 is 23 — the
-    /// kernel's md5 parse path rejects that with EINVAL (sin6_family != AF_INET6). The v4 path
-    /// could not catch this: AF_INET = 2 everywhere. Linux-only now: with TCP-MD5 armed only
-    /// there, no other platform has an MD5 sockaddr layout to assert.
-    /// </summary>
-    [Fact]
-    public void WriteSockaddr_V6Peer_CarriesKernelAddressFamily()
-    {
-        if (!OperatingSystem.IsLinux()) return;
-
-        Span<byte> buffer = stackalloc byte[128];
-        TcpMd5.WriteSockaddr(new IPEndPoint(IPAddress.Parse("2001:db8::1"), 0), buffer);
-
-        Assert.Equal(10, buffer[0]);   // AF_INET6 (kernel value — NOT 23)
-        Assert.Equal(0, buffer[1]);    // Linux keeps byte 1 zero (family is 2 bytes little-endian)
-
-        TcpMd5.WriteSockaddr(new IPEndPoint(IPAddress.Loopback, 0), buffer);
-        Assert.Equal(2, buffer[0]);    // AF_INET
-        Assert.Equal(0, buffer[1]);
     }
 
     [Fact]

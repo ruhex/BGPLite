@@ -3,7 +3,7 @@ WORKDIR /src
 
 COPY BGPLite.sln .
 COPY BGPLite/BGPLite.csproj BGPLite/
-COPY BGPLite.Protocol/BGPLite.Protocol.csproj BGPLite.Protocol/
+COPY BGPLite.Contracts/BGPLite.Contracts.csproj BGPLite.Contracts/
 COPY BGPLite.Server/BGPLite.Server.csproj BGPLite.Server/
 COPY BGPLite.Routing/BGPLite.Routing.csproj BGPLite.Routing/
 COPY BGPLite.Configuration/BGPLite.Configuration.csproj BGPLite.Configuration/

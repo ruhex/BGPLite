@@ -68,14 +68,15 @@ public sealed class BgpTestClient : IDisposable
         using var cts = new CancellationTokenSource((timeout ?? TimeSpan.FromSeconds(10)) * 2);
         var ct = cts.Token;
 
-        var open = new BgpOpenMessage
-        {
-            Version = BgpConstants.BgpVersion,
-            Asn = OpenAsn,
-            HoldTime = HoldTime,
-            RouterId = RouterId,
-            Capabilities = BuildCapabilities(),
-        };
+        var open = OpenNegotiator.BuildLocalOpen(
+            EffectiveAsn,
+            RouterId,
+            HoldTime,
+            new BgpLocalCapabilities(
+                FourOctetAsn: Options.FourOctetAsn,
+                MultiprotocolIpv4Unicast: false,
+                MultiprotocolIpv6Unicast: Options.MpV6Unicast,
+                RouteRefresh: Options.RouteRefresh));
         Send(open);
 
         var received = await ReadMessageAsync(ct);
@@ -255,18 +256,6 @@ public sealed class BgpTestClient : IDisposable
             && update.MpReachV6 is null
             && update.MpUnreachV6 is null;
         return new WireUpdate(announced, withdrawn, endOfRib);
-    }
-
-    private List<BgpCapabilityInfo> BuildCapabilities()
-    {
-        var capabilities = new List<BgpCapabilityInfo>();
-        if (Options.FourOctetAsn)
-            capabilities.Add(BgpCapabilityInfo.FourOctetAsn(EffectiveAsn));
-        if (Options.RouteRefresh)
-            capabilities.Add(BgpCapabilityInfo.RouteRefresh());
-        if (Options.MpV6Unicast)
-            capabilities.Add(BgpCapabilityInfo.MultiprotocolIpv6Unicast());
-        return capabilities;
     }
 
     private static IEnumerable<uint> DecodeCommunities(byte[] data)
