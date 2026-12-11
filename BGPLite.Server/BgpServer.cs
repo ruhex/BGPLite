@@ -734,6 +734,10 @@ public sealed class BgpServer : IHostedService, ISessionManager, IDisposable
 
         var changedSet = new HashSet<string>(changedSources, StringComparer.Ordinal);
         var defaultSource = _config.DefaultPrefixSource;
+        var legacyCountryLists = (_config.RipeStat?.AsnLists ?? [])
+            .Where(l => l.Asns.Count == 0 && l.Country is not null)
+            .Select(l => l.Name)
+            .ToHashSet(StringComparer.Ordinal);
         var affected = 0;
         var failures = 0;
 
@@ -741,7 +745,7 @@ public sealed class BgpServer : IHostedService, ISessionManager, IDisposable
         {
             try
             {
-                if (!await session.IsAffectedBySourcesAsync(changedSet, defaultSource))
+                if (!await session.IsAffectedBySourcesAsync(changedSet, defaultSource, legacyCountryLists))
                     return;
                 Interlocked.Increment(ref affected);
                 await session.RefreshRoutesAsync();

@@ -45,11 +45,14 @@ public sealed class BgpSession : IBgpSessionHandler, IDisposable
 
     // Refresh debounce: 0 = idle, 1 = a refresh cycle is executing; late requesters set
     // _refreshPending and the running cycle performs one coalesced extra lap for them.
-    // _fullReadvertisePending distinguishes RFC 2918 ROUTE-REFRESH (must re-advertise all current
-    // routes) from normal source/config refreshes (incremental diff).
+    // _fullReadvertisePending (0/1, accessed via Interlocked.Exchange) distinguishes RFC 2918
+    // ROUTE-REFRESH (must re-advertise all current routes) from normal source/config refreshes.
     private int _refreshRunning;
     private volatile bool _refreshPending;
-    private volatile bool _fullReadvertisePending;
+    private int _fullReadvertisePending;
+    // Set from RouteAssemblyResult.UsedDefaultSource on each outbound build so default-source
+    // changes always reach peers currently serving RU/default fallback routes.
+    private volatile bool _lastBuildUsedDefaultSource;
     private Action? _refreshExitWindowProbe;
     private Action? _dumpStopRequestedProbe;
 
@@ -154,9 +157,20 @@ public sealed class BgpSession : IBgpSessionHandler, IDisposable
     internal async Task<bool> IsAffectedBySourcesAsync(
         IReadOnlySet<string> changedSources,
         string? defaultPrefixSource,
+        IReadOnlySet<string>? legacyCountryListNames = null,
         CancellationToken ct = default)
     {
         if (changedSources.Count == 0 || _peerStore is null)
+            return true;
+
+        var defaultChanged = string.IsNullOrWhiteSpace(defaultPrefixSource)
+            ? changedSources.Contains("ru")
+            : changedSources.Contains(defaultPrefixSource);
+
+        // If the peer's last route build actually consumed the RU/default source (including
+        // zero-prefix fallback for custom-ASN-only, user-source-only, or empty subscriptions),
+        // any change to the default source must refresh it.
+        if (defaultChanged && _lastBuildUsedDefaultSource)
             return true;
 
         try
@@ -169,15 +183,27 @@ public sealed class BgpSession : IBgpSessionHandler, IDisposable
                     && view.UserSources.Count == 0);
 
             if (isUnconfiguredOrDefaultOnly)
-            {
-                return string.IsNullOrWhiteSpace(defaultPrefixSource)
-                    ? changedSources.Contains("ru")
-                    : changedSources.Contains(defaultPrefixSource);
-            }
+                return defaultChanged;
 
             foreach (var sub in view!.Subscriptions)
+            {
                 if (changedSources.Contains(sub))
                     return true;
+                // Legacy country-only RipeStat.AsnLists entries (e.g. Name="russia", Country="RU", Asns=[])
+                // resolve via GetRuPrefixesAsync() which is backed by DefaultPrefixSource.
+                if (defaultChanged && legacyCountryListNames is not null && legacyCountryListNames.Contains(sub))
+                    return true;
+            }
+
+            // Custom-ASN-only or user-source-only peers (no subscriptions or custom prefixes) can
+            // resolve legitimately to zero prefixes and fall back to RU/default routes.
+            if (defaultChanged
+                && view.Subscriptions.Count == 0
+                && view.CustomPrefixes.Count == 0
+                && (view.CustomAsns.Count > 0 || view.UserSources.Count > 0))
+            {
+                return true;
+            }
 
             return false;
         }
@@ -207,7 +233,7 @@ public sealed class BgpSession : IBgpSessionHandler, IDisposable
         if (!IsEstablished) return;
 
         if (forceFullReadvertise)
-            _fullReadvertisePending = true;
+            Interlocked.Exchange(ref _fullReadvertisePending, 1);
 
         // Dekker flag-then-CAS / Exchange-then-recheck closes the debounce exit-window race.
         _refreshPending = true;
@@ -549,15 +575,20 @@ public sealed class BgpSession : IBgpSessionHandler, IDisposable
         catch (OperationCanceledException) { return; }
         catch (ObjectDisposedException) { return; }
 
+        var fullReadvertise = Interlocked.Exchange(ref _fullReadvertisePending, 0) != 0;
+        var reconciled = false;
         try
         {
-            var fullReadvertise = _fullReadvertisePending;
-            _fullReadvertisePending = false;
             _logger.LogInformation("Refreshing routes for {Peer}", _peer);
             var routes = await ResolveOutboundRoutesAsync();
             if (routes is null)
+            {
+                if (fullReadvertise)
+                    Interlocked.Exchange(ref _fullReadvertisePending, 1);
                 return;
+            }
             await ReconcileResolvedRoutesAsync(routes, fullReadvertise);
+            reconciled = true;
         }
         catch (OperationCanceledException) { }
         catch (IOException ex)
@@ -567,6 +598,10 @@ public sealed class BgpSession : IBgpSessionHandler, IDisposable
         }
         catch (Exception ex)
         {
+            // Preserve an unsatisfied RFC 2918 ROUTE-REFRESH across a recoverable build failure
+            // (e.g. SQLITE_BUSY) so the next successful refresh still performs the full re-advertisement.
+            if (fullReadvertise && !reconciled)
+                Interlocked.Exchange(ref _fullReadvertisePending, 1);
             _logger.LogError(ex, "Failed to refresh routes for {Peer}", _peer);
         }
         finally
@@ -650,8 +685,10 @@ public sealed class BgpSession : IBgpSessionHandler, IDisposable
 
         await RefreshPerPeerCapAsync(sessionToken, sessionToken);
 
-        return await _routeAssembler.BuildOutboundRoutesAsync(
+        var assembly = await _routeAssembler.BuildOutboundRouteResultAsync(
             _peerConfig.Address, RemoteAsn, GetFilterPeerConfig(), _peer, sessionToken);
+        _lastBuildUsedDefaultSource = assembly.UsedDefaultSource;
+        return assembly.Routes;
     }
 
     private async Task SendResolvedRoutesAsync(List<Route> routes)

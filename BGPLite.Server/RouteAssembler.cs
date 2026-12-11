@@ -60,6 +60,7 @@ public sealed class RouteAssembler : IRouteAssembler
         var nextHop = BgpConstants.IPAddressToUint(_bgpConfig.GetRouterIdAddress());
         var routes = new List<Route>();
         var complete = true;
+        var usedDefaultSource = false;
         var defaultComms = _communityResolver.Resolve(
             new CommunitySource(CommunitySourceKind.PrefixSource, _appConfig.DefaultPrefixSource));
 
@@ -92,7 +93,7 @@ public sealed class RouteAssembler : IRouteAssembler
                 }
 
                 return new RouteAssemblyResult(
-                    await FilterAndReturnAsync(routes, filterPeerConfig, ct), complete);
+                    await FilterAndReturnAsync(routes, filterPeerConfig, ct), complete, UsedDefaultSource: true);
             }
 
             _logger.LogInformation("Peer {Peer} subscriptions: [{Subs}]", peerLabel,
@@ -159,6 +160,7 @@ public sealed class RouteAssembler : IRouteAssembler
             var countryLists = subscribedLists.Where(l => l.Asns.Count == 0 && l.Country is not null).ToList();
             foreach (var list in countryLists)
             {
+                usedDefaultSource = true;
                 fetchAttempts++;
                 try
                 {
@@ -299,6 +301,7 @@ public sealed class RouteAssembler : IRouteAssembler
             }
             else if (routes.Count == 0)
             {
+                usedDefaultSource = true;
                 _logger.LogInformation("Peer {Peer} resolved 0 prefixes, falling back to RU defaults", peerLabel);
                 try
                 {
@@ -315,7 +318,7 @@ public sealed class RouteAssembler : IRouteAssembler
             }
 
             return new RouteAssemblyResult(
-                await FilterAndReturnAsync(routes, filterPeerConfig, ct), complete && fetchFailures == 0);
+                await FilterAndReturnAsync(routes, filterPeerConfig, ct), complete && fetchFailures == 0, usedDefaultSource);
         }
         else
         {
@@ -327,7 +330,7 @@ public sealed class RouteAssembler : IRouteAssembler
             {
                 _logger.LogInformation("Cancelled build for unknown peer {Ip} — not auto-registering", peerLabel);
                 return new RouteAssemblyResult(
-                    await FilterAndReturnAsync(routes, filterPeerConfig, ct), complete);
+                    await FilterAndReturnAsync(routes, filterPeerConfig, ct), complete, UsedDefaultSource: true);
             }
 
             _logger.LogInformation("Unknown peer {Ip}, auto-registering with RU defaults", peerLabel);
@@ -349,7 +352,7 @@ public sealed class RouteAssembler : IRouteAssembler
             }
 
             return new RouteAssemblyResult(
-                await FilterAndReturnAsync(routes, filterPeerConfig, ct), complete);
+                await FilterAndReturnAsync(routes, filterPeerConfig, ct), complete, UsedDefaultSource: true);
         }
     }
 

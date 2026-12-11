@@ -11,15 +11,17 @@ using Microsoft.Extensions.Logging.Abstractions;
 namespace BGPLite.Tests;
 
 /// <summary>
-/// Regression tests for incremental BGP UPDATE diffing, RFC 2918 full re-advertisement,
-/// source-targeted peer refresh filtering, AutoRefresh default-on behavior, and
-/// <see cref="IPrefixSourceService.TryGetLastModified"/> metadata tracking.
+/// Regression tests for incremental BGP UPDATE diffing, RFC 2918 full re-advertisement
+/// (including atomic flag consumption and restoration across recoverable build failures),
+/// source-targeted peer refresh filtering (including legacy RU country lists and RU-fallback
+/// peers), AutoRefresh default-on behavior, and <see cref="IPrefixSourceService.TryGetLastModified"/>.
 /// </summary>
 public sealed class IncrementalRefreshTests
 {
     private static async Task<(BgpSession Session, Task Run, ScriptedConnection Conn)> EstablishAsync(
         RouteTable routeTable,
         IPeerStore? peerStore = null,
+        IRouteAssembler? routeAssembler = null,
         uint remoteAsn = 65002)
     {
         var conn = new ScriptedConnection();
@@ -31,28 +33,37 @@ public sealed class IncrementalRefreshTests
             AllowAllFilter.Instance,
             new BgpMetrics(),
             NullLogger<BgpSession>.Instance,
-            peerStore: peerStore);
+            peerStore: peerStore,
+            routeAssembler: routeAssembler);
 
-        var run = session.RunAsync();
-        conn.EnqueueMessage(new BgpOpenMessage
+        try
         {
-            Version = BgpConstants.BgpVersion,
-            Asn = (ushort)remoteAsn,
-            HoldTime = 0,
-            RouterId = 0x0A000002,
-            Capabilities =
-            [
-                BgpCapabilityInfo.FourOctetAsn(remoteAsn),
-                BgpCapabilityInfo.RouteRefresh()
-            ]
-        });
-        conn.EnqueueMessage(BgpKeepaliveMessage.Instance);
+            var run = session.RunAsync();
+            conn.EnqueueMessage(new BgpOpenMessage
+            {
+                Version = BgpConstants.BgpVersion,
+                Asn = (ushort)remoteAsn,
+                HoldTime = 0,
+                RouterId = 0x0A000002,
+                Capabilities =
+                [
+                    BgpCapabilityInfo.FourOctetAsn(remoteAsn),
+                    BgpCapabilityInfo.RouteRefresh()
+                ]
+            });
+            conn.EnqueueMessage(BgpKeepaliveMessage.Instance);
 
-        for (var i = 0; i < 300 && !session.IsEstablished; i++)
-            await Task.Delay(10);
-        Assert.True(session.IsEstablished, "session must reach Established");
-        await session.InitialDumpCompleted.WaitAsync(TimeSpan.FromSeconds(5));
-        return (session, run, conn);
+            for (var i = 0; i < 300 && !session.IsEstablished; i++)
+                await Task.Delay(10);
+            Assert.True(session.IsEstablished, "session must reach Established");
+            await session.InitialDumpCompleted.WaitAsync(TimeSpan.FromSeconds(5));
+            return (session, run, conn);
+        }
+        catch
+        {
+            session.Dispose();
+            throw;
+        }
     }
 
     private static List<BgpUpdateMessage> Updates(ScriptedConnection conn, int skip = 0) =>
@@ -109,48 +120,101 @@ public sealed class IncrementalRefreshTests
         finally
         {
             session.Dispose();
-            try { await run.WaitAsync(TimeSpan.FromSeconds(2)); } catch (TimeoutException) { }
+            await run.WaitAsync(TimeSpan.FromSeconds(5));
         }
     }
 
     [Fact]
-    public async Task IsAffectedBySourcesAsync_MatchesOnlySubscribedOrDefaultFallbackPeers()
+    public async Task RouteRefresh_PreservedAcrossRecoverableBuildFailure()
+    {
+        var route = new Route { Prefix = 0x0A010000, PrefixLength = 16, NextHop = 1 };
+        var assembler = new FailSecondCallRouteAssembler([route]);
+
+        var (session, run, conn) = await EstablishAsync(new RouteTable(), routeAssembler: assembler);
+        try
+        {
+            Assert.Equal(1, session.AdvertisedPrefixCount);
+            var afterInitial = conn.Sent.Count;
+
+            // Peer sends RFC 2918 ROUTE-REFRESH; build #2 throws a recoverable error.
+            conn.EnqueueMessage(new BgpRouteRefreshMessage { Afi = BgpConstants.Afi.IPv4, Safi = BgpConstants.Safi.Unicast });
+            var deadline = Environment.TickCount64 + 5000;
+            while ((assembler.Calls < 2 || session.RefreshInProgress) && Environment.TickCount64 < deadline)
+                await Task.Delay(10);
+            Assert.Equal(2, assembler.Calls);
+            Assert.Equal(afterInitial, conn.Sent.Count);
+
+            // Next ordinary refresh (build #3) succeeds and MUST still honor the restored full re-advertisement.
+            await session.RefreshRoutesAsync();
+            Assert.Equal(3, assembler.Calls);
+            var updates = Updates(conn, afterInitial);
+            Assert.Contains(updates, u => u.Nlri.Contains(new IpPrefix(0x0A010000, 16)));
+        }
+        finally
+        {
+            session.Dispose();
+            await run.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+    }
+
+    [Fact]
+    public async Task IsAffectedBySourcesAsync_MatchesSubscribedLegacyCountryAndFallbackPeers()
     {
         var store = new StubPeerStore(new Dictionary<(string, uint), PeerRoutingView?>
         {
             [("127.0.0.1", 65010)] = new PeerRoutingView("p1", ["cloudflare"], [], [], []),
             [("127.0.0.1", 65020)] = new PeerRoutingView("p2", ["aws"], [], [], []),
             [("127.0.0.1", 65030)] = new PeerRoutingView("p3", [], ["192.0.2.0/24"], [], []),
-            [("127.0.0.1", 65040)] = null, // unconfigured -> uses DefaultPrefixSource ("ru")
+            [("127.0.0.1", 65040)] = null, // unconfigured -> uses DefaultPrefixSource
+            [("127.0.0.1", 65050)] = new PeerRoutingView("p5", ["russia"], [], [], []), // legacy country-only RU list
+            [("127.0.0.1", 65060)] = new PeerRoutingView("p6", [], [], [64512], []), // custom-ASN-only (can fall back to default)
+            [("127.0.0.1", 65070)] = new PeerRoutingView("p7", [], [], [], [new CustomSourceView("u1", "https://example.com/u1.txt", null)]), // user-source-only (can fall back to default)
         });
 
         var table = new RouteTable();
-        var (sCloudflare, r1, _) = await EstablishAsync(table, store, remoteAsn: 65010);
-        var (sAws, r2, _) = await EstablishAsync(table, store, remoteAsn: 65020);
-        var (sCustomOnly, r3, _) = await EstablishAsync(table, store, remoteAsn: 65030);
-        var (sDefault, r4, _) = await EstablishAsync(table, store, remoteAsn: 65040);
-
+        var established = new List<(BgpSession Session, Task Run)>();
         try
         {
-            var cfChanged = new HashSet<string>(["cloudflare"], StringComparer.Ordinal);
-            Assert.True(await sCloudflare.IsAffectedBySourcesAsync(cfChanged, "ru"));
-            Assert.False(await sAws.IsAffectedBySourcesAsync(cfChanged, "ru"));
-            Assert.False(await sCustomOnly.IsAffectedBySourcesAsync(cfChanged, "ru"));
-            Assert.False(await sDefault.IsAffectedBySourcesAsync(cfChanged, "ru"));
+            async Task<BgpSession> OpenAsync(uint asn)
+            {
+                var (s, r, _) = await EstablishAsync(table, store, remoteAsn: asn);
+                established.Add((s, r));
+                return s;
+            }
 
-            var ruChanged = new HashSet<string>(["ru"], StringComparer.Ordinal);
-            Assert.False(await sCloudflare.IsAffectedBySourcesAsync(ruChanged, "ru"));
-            Assert.False(await sAws.IsAffectedBySourcesAsync(ruChanged, "ru"));
-            Assert.False(await sCustomOnly.IsAffectedBySourcesAsync(ruChanged, "ru"));
-            Assert.True(await sDefault.IsAffectedBySourcesAsync(ruChanged, "ru"));
+            var sCloudflare = await OpenAsync(65010);
+            var sAws = await OpenAsync(65020);
+            var sCustomPrefix = await OpenAsync(65030);
+            var sDefault = await OpenAsync(65040);
+            var sLegacyRu = await OpenAsync(65050);
+            var sCustomAsnOnly = await OpenAsync(65060);
+            var sUserSourceOnly = await OpenAsync(65070);
+
+            var legacyCountryLists = new HashSet<string>(["russia"], StringComparer.Ordinal);
+
+            var cfChanged = new HashSet<string>(["cloudflare"], StringComparer.Ordinal);
+            Assert.True(await sCloudflare.IsAffectedBySourcesAsync(cfChanged, "default-feed", legacyCountryLists));
+            Assert.False(await sAws.IsAffectedBySourcesAsync(cfChanged, "default-feed", legacyCountryLists));
+            Assert.False(await sCustomPrefix.IsAffectedBySourcesAsync(cfChanged, "default-feed", legacyCountryLists));
+            Assert.False(await sDefault.IsAffectedBySourcesAsync(cfChanged, "default-feed", legacyCountryLists));
+            Assert.False(await sLegacyRu.IsAffectedBySourcesAsync(cfChanged, "default-feed", legacyCountryLists));
+            Assert.False(await sCustomAsnOnly.IsAffectedBySourcesAsync(cfChanged, "default-feed", legacyCountryLists));
+            Assert.False(await sUserSourceOnly.IsAffectedBySourcesAsync(cfChanged, "default-feed", legacyCountryLists));
+
+            var defaultChanged = new HashSet<string>(["default-feed"], StringComparer.Ordinal);
+            Assert.False(await sCloudflare.IsAffectedBySourcesAsync(defaultChanged, "default-feed", legacyCountryLists));
+            Assert.False(await sAws.IsAffectedBySourcesAsync(defaultChanged, "default-feed", legacyCountryLists));
+            Assert.False(await sCustomPrefix.IsAffectedBySourcesAsync(defaultChanged, "default-feed", legacyCountryLists));
+            Assert.True(await sDefault.IsAffectedBySourcesAsync(defaultChanged, "default-feed", legacyCountryLists));
+            Assert.True(await sLegacyRu.IsAffectedBySourcesAsync(defaultChanged, "default-feed", legacyCountryLists));
+            Assert.True(await sCustomAsnOnly.IsAffectedBySourcesAsync(defaultChanged, "default-feed", legacyCountryLists));
+            Assert.True(await sUserSourceOnly.IsAffectedBySourcesAsync(defaultChanged, "default-feed", legacyCountryLists));
         }
         finally
         {
-            sCloudflare.Dispose();
-            sAws.Dispose();
-            sCustomOnly.Dispose();
-            sDefault.Dispose();
-            try { await Task.WhenAll(r1, r2, r3, r4).WaitAsync(TimeSpan.FromSeconds(2)); } catch (TimeoutException) { }
+            foreach (var (s, _) in established)
+                s.Dispose();
+            await Task.WhenAll(established.Select(e => e.Run)).WaitAsync(TimeSpan.FromSeconds(5));
         }
     }
 
@@ -223,6 +287,18 @@ public sealed class IncrementalRefreshTests
     {
         var cfg = new AutoRefreshConfig();
         Assert.True(cfg.Enabled);
+    }
+
+    private sealed class FailSecondCallRouteAssembler(List<Route> routes) : IRouteAssembler
+    {
+        private int _calls;
+        public int Calls => Volatile.Read(ref _calls);
+
+        public Task<List<Route>> BuildOutboundRoutesAsync(
+            string peerIp, uint remoteAsn, PeerConfig filterPeerConfig, string peerLabel, CancellationToken ct) =>
+            Interlocked.Increment(ref _calls) == 2
+                ? Task.FromException<List<Route>>(new InvalidOperationException("transient peer-store error"))
+                : Task.FromResult(new List<Route>(routes));
     }
 
     private sealed class StubPeerStore(Dictionary<(string Ip, uint Asn), PeerRoutingView?> views) : IPeerStore
