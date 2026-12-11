@@ -35,6 +35,10 @@ public sealed class AppConfig
     [YamlMember(Alias = "PrefixSources")]
     public List<PrefixSourceConfig> PrefixSources { get; init; } = [];
 
+    /// <summary>Optional remote JSON prefix catalogs (<c>manifest.json</c>) imported dynamically via HTTP.</summary>
+    [YamlMember(Alias = "PrefixCatalogs")]
+    public List<PrefixCatalogConfig> PrefixCatalogs { get; init; } = [];
+
     /// <summary>Name of the source served as the RU/default set for unconfigured peers.</summary>
     [YamlMember(Alias = "DefaultPrefixSource")]
     public string? DefaultPrefixSource { get; init; }
@@ -222,9 +226,41 @@ public sealed class AppConfig
                     $"Invalid configuration: {at}: Timeout must be a positive number of seconds (got {source.Timeout}).");
 
             ValidateCommunity(source.Community, $"{at}: Community");
+            if (source.DeprecatedCommunities is { Count: > 0 } deprecated)
+                for (var j = 0; j < deprecated.Count; j++)
+                    ValidateCommunity(deprecated[j], $"{at}: DeprecatedCommunities[{j}]");
         }
 
-        if (!string.IsNullOrEmpty(DefaultPrefixSource) && !sourceNames.ContainsKey(DefaultPrefixSource))
+        var prefixCatalogs = PrefixCatalogs ?? [];
+        var catalogNames = new HashSet<string>(StringComparer.Ordinal);
+        for (var i = 0; i < prefixCatalogs.Count; i++)
+        {
+            var catalog = prefixCatalogs[i];
+            var at = $"PrefixCatalogs[{i}] ('{catalog.Name}')";
+
+            if (string.IsNullOrWhiteSpace(catalog.Name))
+                throw new InvalidOperationException($"Invalid configuration: {at} requires a Name.");
+            if (!catalogNames.Add(catalog.Name))
+                throw new InvalidOperationException($"Invalid configuration: duplicate catalog name '{catalog.Name}'.");
+            if (string.IsNullOrWhiteSpace(catalog.Url)
+                || !Uri.TryCreate(catalog.Url, UriKind.Absolute, out var catalogUrl)
+                || (catalogUrl.Scheme != Uri.UriSchemeHttp && catalogUrl.Scheme != Uri.UriSchemeHttps))
+                throw new InvalidOperationException(
+                    $"Invalid configuration: {at}: Url must be an absolute http(s) URL (got '{catalog.Url}').");
+            if (catalog.CommunityAsn is { } cAsn && (cAsn == 0 || cAsn > ushort.MaxValue))
+                throw new InvalidOperationException(
+                    $"Invalid configuration: {at}: CommunityAsn must be in 1..65535 (got {cAsn}).");
+            if (catalog.Timeout is <= 0)
+                throw new InvalidOperationException(
+                    $"Invalid configuration: {at}: Timeout must be a positive number of seconds (got {catalog.Timeout}).");
+            if (catalog.CommunityOverrides is { Count: > 0 } overrides)
+                foreach (var (id, comm) in overrides)
+                    ValidateCommunity(comm, $"{at}: CommunityOverrides['{id}']");
+        }
+
+        if (!string.IsNullOrEmpty(DefaultPrefixSource)
+            && !sourceNames.ContainsKey(DefaultPrefixSource)
+            && prefixCatalogs.Count == 0)
             throw new InvalidOperationException(
                 $"Invalid configuration: DefaultPrefixSource '{DefaultPrefixSource}' does not match any PrefixSources entry — unconfigured peers would silently get zero prefixes.");
 

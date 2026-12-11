@@ -63,6 +63,26 @@ public interface IPrefixSourceService
     bool TryGetCached(string name, out IReadOnlyList<IpPrefix>? prefixes);
 
     /// <summary>
+    /// Returns the effective ordered list of all configured prefix sources (static
+    /// <c>PrefixSources</c> merged with entries imported from <c>PrefixCatalogs</c>).
+    /// </summary>
+    IReadOnlyList<PrefixSourceConfig> GetAllSources() => [];
+
+    /// <summary>Looks up an effective <see cref="PrefixSourceConfig"/> by name (static or catalog).</summary>
+    bool TryGetSource(string name, out PrefixSourceConfig? source)
+    {
+        source = null;
+        return false;
+    }
+
+    /// <summary>
+    /// Refreshes all configured <c>PrefixCatalogs</c> using conditional HTTP requests (ETag/304).
+    /// Returns <c>true</c> if the effective source catalog changed (added, removed, or modified entries).
+    /// Failures are absorbed per-catalog (stale-on-failure).
+    /// </summary>
+    Task<bool> RefreshCatalogsAsync(CancellationToken ct = default) => Task.FromResult(false);
+
+    /// <summary>
     /// Fired AFTER a source's freshly loaded content is committed to the cache and the load
     /// detected an actual change — on EVERY change-detecting entry point, including
     /// <see cref="RefreshAsync"/> (which deliberately never fires the <c>onSourceChanged</c>

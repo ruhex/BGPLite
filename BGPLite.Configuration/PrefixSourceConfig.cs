@@ -15,12 +15,28 @@ public sealed class PrefixSourceConfig
     [YamlMember(Alias = "Name")]
     public string Name { get; init; } = "";
 
+    /// <summary>Optional human-readable display name (e.g. "Russia", "Cloudflare").</summary>
+    [YamlMember(Alias = "DisplayName")]
+    public string? DisplayName { get; init; }
+
     [YamlMember(Alias = "Description")]
     public string? Description { get; init; }
+
+    /// <summary>Optional category/type exposed by the management API (e.g. "country", "cdn", "cloud", "service").</summary>
+    [YamlMember(Alias = "Type")]
+    public string? Type { get; init; }
+
+    /// <summary>Optional ISO-3166 alpha-2 country code for country lists (e.g. "RU").</summary>
+    [YamlMember(Alias = "Country")]
+    public string? Country { get; init; }
 
     /// <summary>Optional community in <c>"ASN:VALUE"</c> form attached to every prefix from this source.</summary>
     [YamlMember(Alias = "Community")]
     public string? Community { get; init; }
+
+    /// <summary>Optional legacy communities emitted alongside <see cref="Community"/> during migration.</summary>
+    [YamlMember(Alias = "DeprecatedCommunities")]
+    public List<string>? DeprecatedCommunities { get; init; }
 
     /// <summary>Raw URL of a CIDR list (kind = <c>"http"</c>).</summary>
     [YamlMember(Alias = "Url")]

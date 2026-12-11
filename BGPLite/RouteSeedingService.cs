@@ -67,16 +67,34 @@ internal sealed class RouteSeedingService(
                 // community degrades THIS source to untagged instead of aborting the loop — the
                 // outer catch-all would otherwise skip every later source, WarmUpAsync, and the
                 // final push. Out-of-range communities throw rather than being silently masked.
-                var communities = Array.Empty<uint>();
+                var commList = new List<uint>();
                 if (!string.IsNullOrEmpty(source.Community))
                 {
-                    try { communities = [CommunityCodec.Parse(source.Community!)]; }
+                    try { commList.Add(CommunityCodec.Parse(source.Community!)); }
                     catch (FormatException ex)
                     {
                         logger.LogWarning(ex, "Source '{Name}': invalid community '{Community}' — seeding untagged",
                             source.Name, source.Community);
                     }
                 }
+                if (source.DeprecatedCommunities is { Count: > 0 } deprecatedComms)
+                {
+                    foreach (var dc in deprecatedComms)
+                    {
+                        try
+                        {
+                            var parsed = CommunityCodec.Parse(dc);
+                            if (!commList.Contains(parsed))
+                                commList.Add(parsed);
+                        }
+                        catch (FormatException ex)
+                        {
+                            logger.LogWarning(ex, "Source '{Name}': invalid deprecated community '{Community}' — skipping",
+                                source.Name, dc);
+                        }
+                    }
+                }
+                var communities = commList.Count == 0 ? Array.Empty<uint>() : commList.ToArray();
 
                 foreach (var p in prefixes)
                 {

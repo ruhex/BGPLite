@@ -33,12 +33,18 @@ public sealed class ConfigCommunityResolver : ICommunityResolver
     private readonly uint _asn;
     // Pre-built name→community lookups (replaces per-Resolve linear FirstOrDefault scans).
     private readonly Dictionary<string, string?> _asnListCommunities;
-    private readonly Dictionary<string, string?> _prefixSourceCommunities;
+    private readonly Dictionary<string, (string? Community, IReadOnlyList<string>? DeprecatedCommunities)> _prefixSourceCommunities;
+    private readonly Func<string, (string? Community, IReadOnlyList<string>? DeprecatedCommunities)?>? _dynamicSourceLookup;
 
-    public ConfigCommunityResolver(AppConfig config, BgpConfig bgpConfig, ILogger<ConfigCommunityResolver>? logger = null)
+    public ConfigCommunityResolver(
+        AppConfig config,
+        BgpConfig bgpConfig,
+        ILogger<ConfigCommunityResolver>? logger = null,
+        Func<string, (string? Community, IReadOnlyList<string>? DeprecatedCommunities)?>? dynamicSourceLookup = null)
     {
         _config = config;
         _logger = logger;
+        _dynamicSourceLookup = dynamicSourceLookup;
         _asn = bgpConfig.Asn;
         _customPrefixComms = ResolveStaticCommunity(config.CustomPrefixCommunity, bgpConfig.Asn, 100, nameof(config.CustomPrefixCommunity));
         _customAsnComms = ResolveStaticCommunity(config.CustomAsnCommunity, bgpConfig.Asn, 200, nameof(config.CustomAsnCommunity));
@@ -51,14 +57,14 @@ public sealed class ConfigCommunityResolver : ICommunityResolver
         // "PrefixSources:" (YAML null) is a documented-valid "no sources" config — treat it
         // as empty instead of crashing DI resolution (same idiom as the AsnLists line above).
         _prefixSourceCommunities = (config.PrefixSources ?? [])
-            .ToDictionary(s => s.Name, s => s.Community);
+            .ToDictionary(s => s.Name, s => (s.Community, (IReadOnlyList<string>?)s.DeprecatedCommunities));
     }
 
     public uint[] Resolve(CommunitySource source) => source.Kind switch
     {
         CommunitySourceKind.AsnList => ParseOrDefault(FindAsnListCommunity(source.ListName)),
         CommunitySourceKind.Country => ParseOrDefault(FindAsnListCommunity(source.ListName)),
-        CommunitySourceKind.PrefixSource => ParseOrDefault(FindPrefixSourceCommunity(source.ListName ?? _config.DefaultPrefixSource)),
+        CommunitySourceKind.PrefixSource => ResolvePrefixSourceCommunities(source.ListName ?? _config.DefaultPrefixSource),
         CommunitySourceKind.Custom => _customPrefixComms,
         CommunitySourceKind.CustomAsn => _customAsnComms,
         // User-supplied URL source: explicit Community overrides; otherwise auto-generated from
@@ -95,8 +101,29 @@ public sealed class ConfigCommunityResolver : ICommunityResolver
     private string? FindAsnListCommunity(string? name) =>
         name is null ? null : _asnListCommunities.TryGetValue(name, out var c) ? c : null;
 
-    private string? FindPrefixSourceCommunity(string? name) =>
-        name is null ? null : _prefixSourceCommunities.TryGetValue(name, out var c) ? c : null;
+    private uint[] ResolvePrefixSourceCommunities(string? name)
+    {
+        if (name is null) return Empty;
+        (string? Community, IReadOnlyList<string>? DeprecatedCommunities) entry;
+        if (_prefixSourceCommunities.TryGetValue(name, out var staticEntry))
+            entry = staticEntry;
+        else if (_dynamicSourceLookup?.Invoke(name) is { } dynamicEntry)
+            entry = dynamicEntry;
+        else
+            return Empty;
+
+        if (entry.DeprecatedCommunities is not { Count: > 0 } deprecated)
+            return ParseOrDefault(entry.Community);
+
+        var combined = new List<uint>(1 + deprecated.Count);
+        foreach (var c in ParseOrDefault(entry.Community))
+            combined.Add(c);
+        foreach (var dep in deprecated)
+            foreach (var c in ParseOrDefault(dep))
+                if (!combined.Contains(c))
+                    combined.Add(c);
+        return combined.Count == 0 ? Empty : [.. combined];
+    }
 
     /// <summary>
     /// Static category community: the config override if set and valid, otherwise the hardcoded

@@ -395,6 +395,9 @@ public sealed class PrefixService : IPrefixService
     }
 
     /// <summary>Prefixes of a configured source by name (cache-through).</summary>
+    public bool HasSource(string name) =>
+        _prefixSources is not null && _prefixSources.TryGetSource(name, out _);
+
     public async Task<IReadOnlyList<(UInt128 Prefix, byte Length, bool IsIpv4)>> GetSourcePrefixesAsync(string name, CancellationToken ct = default) =>
         ToContract(await _prefixSources.GetAsync(name, ct));
 

@@ -178,18 +178,20 @@ public sealed class RouteAssembler : IRouteAssembler
                 }
             }
 
-            // Prefix-source subscriptions: subscribed names that match a configured PrefixSource.
+            // Prefix-source subscriptions: subscribed names that match a configured PrefixSource
+            // or a dynamically imported PrefixCatalog entry.
             var resolvedAsRipe = subscribedLists.Select(l => l.Name).ToHashSet();
             var prefixSources = _appConfig.PrefixSources ?? []; // YAML null = no sources
+            bool IsKnownSource(string n) => prefixSources.Any(s => s.Name == n) || _prefixService.HasSource(n);
             var sourceNames = subscriptionIds
-                .Where(n => !resolvedAsRipe.Contains(n) && prefixSources.Any(s => s.Name == n))
+                .Where(n => !resolvedAsRipe.Contains(n) && IsKnownSource(n))
                 .ToList();
 
             // A subscription matching no AsnLists entry and no PrefixSource is a config typo that
             // used to be invisible (silently ignored on every build) — name it so the row can be
             // fixed.
             foreach (var unknown in subscriptionIds.Where(n =>
-                         !resolvedAsRipe.Contains(n) && !prefixSources.Any(s => s.Name == n)))
+                         !resolvedAsRipe.Contains(n) && !IsKnownSource(n)))
                 _logger.LogWarning(
                     "Subscription '{Name}' on {Peer} matches no RipeStat.AsnLists entry and no PrefixSource — ignored (fix the peer's subscription)",
                     SanitizeForLog(unknown), peerLabel);

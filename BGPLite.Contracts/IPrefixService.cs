@@ -27,6 +27,8 @@ public interface IPrefixService
     Task<int> GetPrefixCountAsync(uint asn, CancellationToken ct = default);
     Task<List<(UInt128 Prefix, byte Length, bool IsIpv4, uint Asn)>> GetRuPrefixesAsync(CancellationToken ct = default);
     Task<IReadOnlyList<(UInt128 Prefix, byte Length, bool IsIpv4)>> GetSourcePrefixesAsync(string name, CancellationToken ct = default);
+    /// <summary>Returns <c>true</c> when <paramref name="name"/> matches any static or catalog-imported prefix source.</summary>
+    bool HasSource(string name) => false;
     /// <summary>
     /// Fetches a per-peer user-supplied URL prefix-list source. Unlike
     /// <see cref="GetSourcePrefixesAsync"/> (named, config-keyed, cache-through), this loads an
