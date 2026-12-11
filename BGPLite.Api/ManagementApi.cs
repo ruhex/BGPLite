@@ -1064,8 +1064,11 @@ public sealed class ManagementApi : IHostedService, IDisposable
 
         // Reject unknown subscription names at the boundary — a stored typo silently
         // served zero prefixes from that list forever, with no signal on either side.
-        if (_prefixSources.GetAllSources().Count == 0 && (_config.PrefixCatalogs?.Count ?? 0) > 0)
-            await _prefixSources.RefreshCatalogsAsync(_shutdownCts.Token);
+        if ((_config.PrefixCatalogs?.Count ?? 0) > 0)
+        {
+            using var primeBudget = CreateExternalFetchBudget();
+            await EnsureCatalogsPrimedWithinBudgetAsync(primeBudget.Token);
+        }
         var unknownLists = FindUnknownSubscriptionNames(asnLists, _config, _prefixSources);
         if (unknownLists.Count > 0)
             return ApiResponse.Error(
@@ -1257,8 +1260,11 @@ public sealed class ManagementApi : IHostedService, IDisposable
         {
             if (FindDuplicateError(data.Lists, "lists", value => value) is { } duplicateLists)
                 return duplicateLists;
-            if (_prefixSources.GetAllSources().Count == 0 && (_config.PrefixCatalogs?.Count ?? 0) > 0)
-                await _prefixSources.RefreshCatalogsAsync(_shutdownCts.Token);
+            if ((_config.PrefixCatalogs?.Count ?? 0) > 0)
+            {
+                using var primeBudget = CreateExternalFetchBudget();
+                await EnsureCatalogsPrimedWithinBudgetAsync(primeBudget.Token);
+            }
             var unknown = FindUnknownSubscriptionNames(data.Lists, _config, _prefixSources);
             if (unknown.Count > 0)
                 return ApiResponse.Error(
@@ -1652,8 +1658,7 @@ public sealed class ManagementApi : IHostedService, IDisposable
         // count needs a load, and a slow or hanging source must neither shrink the list nor hold the
         // response for the whole budget.
         var seen = lists.Select(l => l.Name).ToHashSet();
-        if (_prefixSources.GetAllSources().Count == 0 && (_config.PrefixCatalogs?.Count ?? 0) > 0)
-            await _prefixSources.RefreshCatalogsAsync(ct);
+        await EnsureCatalogsPrimedWithinBudgetAsync(ct);
         var effectiveSources = _prefixSources.GetAllSources();
         if (effectiveSources.Count == 0)
             effectiveSources = _config.PrefixSources ?? [];
@@ -1700,6 +1705,27 @@ public sealed class ManagementApi : IHostedService, IDisposable
                 ExternalFetchBudget.TotalSeconds);
 
         return ApiResponse.Ok(result);
+    }
+
+    /// <summary>
+    /// Primes configured <c>PrefixCatalogs</c> off any lock within the caller's request budget.
+    /// Budget exhaustion degrades to the currently loaded snapshot so API handlers still return a
+    /// partial response (or validate against available sources); server shutdown still propagates.
+    /// </summary>
+    private async Task EnsureCatalogsPrimedWithinBudgetAsync(CancellationToken ct)
+    {
+        if ((_config.PrefixCatalogs?.Count ?? 0) == 0)
+            return;
+        try
+        {
+            await _prefixSources.EnsureCatalogsPrimedAsync(ct);
+        }
+        catch (OperationCanceledException) when (!_shutdownCts.IsCancellationRequested)
+        {
+            _logger.LogWarning(
+                "Catalog priming exceeded the {Seconds:0}s external-fetch budget — continuing with currently loaded sources.",
+                ExternalFetchBudget.TotalSeconds);
+        }
     }
 
     /// <summary>

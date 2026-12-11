@@ -60,7 +60,10 @@ public sealed partial class PrefixCatalogLoader(
         using var request = new HttpRequestMessage(HttpMethod.Get, manifestUri);
         if (catalog.Headers is { Count: > 0 } headers)
             foreach (var (key, value) in headers)
-                request.Headers.TryAddWithoutValidation(key, value);
+                if (!request.Headers.TryAddWithoutValidation(key, value))
+                    logger.LogWarning(
+                        "Prefix catalog '{Catalog}': header '{Header}' could not be attached to request.",
+                        catalogName, LogSanitizer.SanitizeForLog(key));
 
         if (etag is not null && EntityTagHeaderValue.TryParse(etag, out var parsedEtag))
             request.Headers.IfNoneMatch.Add(parsedEtag);
@@ -163,6 +166,12 @@ public sealed partial class PrefixCatalogLoader(
                         "Prefix catalog '{Catalog}': cannot form standard community for '{Id}' with ASN {Asn} > 65535.",
                         catalogName, item.Id, effectiveAsn);
             }
+            else
+            {
+                logger.LogWarning(
+                    "Prefix catalog '{Catalog}': entry '{Id}' has missing or out-of-range communityValue ({Value}) and no override — routes will be untagged.",
+                    catalogName, item.Id, item.CommunityValue);
+            }
 
             List<string>? deprecated = null;
             if (catalog.EmitDeprecatedCommunities && item.DeprecatedCommunities is { Count: > 0 } rawDeprecated)
@@ -215,6 +224,10 @@ public sealed partial class PrefixCatalogLoader(
             return false;
         if (relPath.StartsWith('/') || relPath.Contains("://", StringComparison.Ordinal) || relPath.Contains('\\'))
             return false;
+        // Reject percent-encoding, query strings, and fragments so encoded dot segments (e.g. %2e%2e)
+        // cannot escape lists/ after URI normalization or inject unexpected parameters.
+        if (relPath.IndexOfAny(['%', '?', '#']) >= 0)
+            return false;
         if (!relPath.StartsWith("lists/", StringComparison.Ordinal))
             return false;
 
@@ -224,10 +237,19 @@ public sealed partial class PrefixCatalogLoader(
 
         if (!Uri.TryCreate(manifestUri, relPath, out var combined))
             return false;
-        // Same-origin defense: manifest entries must stay on the exact scheme, host, and port of the catalog.
+        if (!string.IsNullOrEmpty(combined.Query) || !string.IsNullOrEmpty(combined.Fragment))
+            return false;
+        // Same-origin and directory-confinement defense: resolved entry must stay on the exact
+        // scheme/host/port AND remain under <manifest-dir>/lists/.
         if (!string.Equals(combined.Scheme, manifestUri.Scheme, StringComparison.OrdinalIgnoreCase)
             || !string.Equals(combined.Host, manifestUri.Host, StringComparison.OrdinalIgnoreCase)
             || combined.Port != manifestUri.Port)
+            return false;
+
+        var manifestPath = manifestUri.AbsolutePath;
+        var lastSlash = manifestPath.LastIndexOf('/');
+        var expectedPrefix = (lastSlash >= 0 ? manifestPath[..(lastSlash + 1)] : "/") + "lists/";
+        if (!combined.AbsolutePath.StartsWith(expectedPrefix, StringComparison.Ordinal))
             return false;
 
         resolvedUrl = combined.AbsoluteUri;

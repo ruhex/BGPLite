@@ -258,11 +258,16 @@ public sealed class AppConfig
                     ValidateCommunity(comm, $"{at}: CommunityOverrides['{id}']");
         }
 
-        if (!string.IsNullOrEmpty(DefaultPrefixSource)
-            && !sourceNames.ContainsKey(DefaultPrefixSource)
-            && prefixCatalogs.Count == 0)
-            throw new InvalidOperationException(
-                $"Invalid configuration: DefaultPrefixSource '{DefaultPrefixSource}' does not match any PrefixSources entry — unconfigured peers would silently get zero prefixes.");
+        if (!string.IsNullOrEmpty(DefaultPrefixSource) && !sourceNames.ContainsKey(DefaultPrefixSource))
+        {
+            var canComeFromCatalog = prefixCatalogs.Any(c =>
+                (c.Include is not { Count: > 0 } || c.Include.Contains(DefaultPrefixSource, StringComparer.Ordinal))
+                && (c.Exclude is not { Count: > 0 } || !c.Exclude.Contains(DefaultPrefixSource, StringComparer.Ordinal)));
+            if (!canComeFromCatalog)
+                throw new InvalidOperationException(
+                    $"Invalid configuration: DefaultPrefixSource '{DefaultPrefixSource}' does not match any PrefixSources entry " +
+                    "and cannot be provided by any configured PrefixCatalogs (check Include/Exclude filters) — unconfigured peers would silently get zero prefixes.");
+        }
 
         // Every community string in this file goes through the same rule so a typo cannot silently
         // fall back to the default/untagged value at send time (ConfigCommunityResolver only logs).

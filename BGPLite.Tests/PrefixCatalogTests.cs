@@ -68,6 +68,10 @@ public class PrefixCatalogTests
     [InlineData("rules/ru.exclude.txt")]
     [InlineData("lists\\countries\\ru.txt")]
     [InlineData("lists/countries//ru.txt")]
+    [InlineData("lists/%2e%2e/manifest.json")]
+    [InlineData("lists/%2E%2E/manifest.json")]
+    [InlineData("lists/countries/ru.txt?token=1")]
+    [InlineData("lists/countries/ru.txt#frag")]
     public void TryResolveEntryUrl_RejectsTraversalAndForeignOriginPaths(string? relPath)
     {
         var manifestUri = new Uri("https://raw.githubusercontent.com/ruhex/prefix-lists/main/manifest.json");
@@ -272,6 +276,263 @@ public class PrefixCatalogTests
         var changed = await service.RefreshCatalogsAsync();
         Assert.False(changed);
         Assert.True(service.TryGetSource("ru", out _));
+    }
+
+    [Fact]
+    public void AppConfigValidate_RejectsDefaultPrefixSourceExcludedByAllCatalogs()
+    {
+        var bgp = new BgpConfig { Asn = 65444, RouterId = "10.0.0.1", KeepAlive = 60, HoldTime = 180 };
+
+        var excluded = new AppConfig
+        {
+            Bgp = bgp,
+            DefaultPrefixSource = "ru",
+            PrefixCatalogs =
+            [
+                new PrefixCatalogConfig
+                {
+                    Name = "official",
+                    Url = "https://example.com/manifest.json",
+                    Exclude = ["ru"]
+                }
+            ]
+        };
+        Assert.Throws<InvalidOperationException>(excluded.Validate);
+
+        var notIncluded = new AppConfig
+        {
+            Bgp = bgp,
+            DefaultPrefixSource = "ru",
+            PrefixCatalogs =
+            [
+                new PrefixCatalogConfig
+                {
+                    Name = "official",
+                    Url = "https://example.com/manifest.json",
+                    Include = ["cloudflare"]
+                }
+            ]
+        };
+        Assert.Throws<InvalidOperationException>(notIncluded.Validate);
+    }
+
+    [Fact]
+    public async Task EnsureCatalogsPrimedAsync_RetriesAfterStartupFailureWithBackoff()
+    {
+        var manifestCalls = 0;
+        var failManifest = true;
+        var handler = new StubHttpHandler(req =>
+        {
+            var url = req.RequestUri!.AbsoluteUri;
+            if (url.EndsWith("manifest.json", StringComparison.Ordinal))
+            {
+                manifestCalls++;
+                if (failManifest)
+                    return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(SampleManifest, Encoding.UTF8, "application/json")
+                };
+            }
+            if (url.EndsWith("lists/countries/ru.txt", StringComparison.Ordinal))
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("2.16.20.0/23\n", Encoding.UTF8, "text/plain")
+                };
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        });
+
+        var time = new MutableTimeProvider(new DateTimeOffset(2026, 12, 11, 12, 0, 0, TimeSpan.Zero));
+        var httpFactory = new SingleClientFactory(new HttpClient(handler));
+        var providerFactory = new PrefixSourceProviderFactory([new HttpPrefixProvider(httpFactory, NullLogger<HttpPrefixProvider>.Instance)]);
+        var catalogLoader = new PrefixCatalogLoader(httpFactory, NullLogger<PrefixCatalogLoader>.Instance);
+
+        var config = new AppConfig
+        {
+            Bgp = new BgpConfig { Asn = 65444, RouterId = "10.0.0.1", KeepAlive = 60, HoldTime = 180 },
+            DefaultPrefixSource = "ru",
+            // Include a static source to verify priming still runs when static sources exist.
+            PrefixSources =
+            [
+                new PrefixSourceConfig { Kind = "http", Name = "static-cf", Url = "https://example.com/cf.txt" }
+            ],
+            PrefixCatalogs =
+            [
+                new PrefixCatalogConfig { Name = "official", Url = "https://example.com/manifest.json" }
+            ]
+        };
+
+        var service = new PrefixSourceService(
+            config,
+            providerFactory,
+            NullLogger<PrefixSourceService>.Instance,
+            negativeTtl: TimeSpan.FromSeconds(30),
+            timeProvider: time,
+            catalogLoader: catalogLoader);
+
+        // First attempt fails -> LoadDefaultAsync throws (never caches empty set positively).
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.LoadDefaultAsync());
+        Assert.Equal(1, manifestCalls);
+
+        // Immediate retry inside negative backoff does NOT hammer upstream.
+        await service.EnsureCatalogsPrimedAsync();
+        Assert.Equal(1, manifestCalls);
+
+        // Once backoff elapses and upstream recovers, priming retries and resolves "ru".
+        failManifest = false;
+        time.Advance(TimeSpan.FromSeconds(31));
+        var (prefixes, changed) = await service.LoadDefaultAsync();
+        Assert.True(changed);
+        Assert.Single(prefixes);
+        Assert.Equal("2.16.20.0/23", prefixes[0].ToString());
+        Assert.Equal(2, manifestCalls);
+
+        // Once primed, EnsureCatalogsPrimedAsync is a no-op.
+        await service.EnsureCatalogsPrimedAsync();
+        Assert.Equal(2, manifestCalls);
+    }
+
+    [Fact]
+    public async Task RefreshCatalogsAsync_CancellationMidPass_DoesNotCommitUnpublishedValidators()
+    {
+        var manifestACalls = 0;
+        using var cts = new CancellationTokenSource();
+        var handler = new StubHttpHandler(req =>
+        {
+            var url = req.RequestUri!.AbsoluteUri;
+            if (url.EndsWith("/a/manifest.json", StringComparison.Ordinal))
+            {
+                manifestACalls++;
+                if (req.Headers.IfNoneMatch.Any())
+                    return new HttpResponseMessage(HttpStatusCode.NotModified);
+                var resp = new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""
+                        {"schemaVersion":1,"lists":[{"id":"ru","name":"RU","path":"lists/ru.txt","communityValue":1643}]}
+                        """, Encoding.UTF8, "application/json")
+                };
+                resp.Headers.ETag = new EntityTagHeaderValue("\"a1\"");
+                return resp;
+            }
+            if (url.EndsWith("/b/manifest.json", StringComparison.Ordinal))
+            {
+                if (!cts.IsCancellationRequested)
+                {
+                    cts.Cancel();
+                    throw new OperationCanceledException(cts.Token);
+                }
+                return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+            }
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        });
+
+        var httpFactory = new SingleClientFactory(new HttpClient(handler));
+        var providerFactory = new PrefixSourceProviderFactory([new HttpPrefixProvider(httpFactory, NullLogger<HttpPrefixProvider>.Instance)]);
+        var catalogLoader = new PrefixCatalogLoader(httpFactory, NullLogger<PrefixCatalogLoader>.Instance);
+
+        var config = new AppConfig
+        {
+            Bgp = new BgpConfig { Asn = 65444, RouterId = "10.0.0.1", KeepAlive = 60, HoldTime = 180 },
+            PrefixCatalogs =
+            [
+                new PrefixCatalogConfig { Name = "a", Url = "https://example.com/a/manifest.json" },
+                new PrefixCatalogConfig { Name = "b", Url = "https://example.com/b/manifest.json" },
+            ]
+        };
+
+        var service = new PrefixSourceService(
+            config, providerFactory, NullLogger<PrefixSourceService>.Instance, catalogLoader: catalogLoader);
+
+        // Pass 1 cancels while loading catalog B after catalog A succeeded.
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => service.RefreshCatalogsAsync(cts.Token));
+        Assert.False(service.TryGetSource("ru", out _));
+
+        // Pass 2 retries without cancellation: A must NOT send stale ETag "a1" (which would 304 and stay unpublished).
+        var updated = await service.RefreshCatalogsAsync(CancellationToken.None);
+        Assert.True(updated);
+        Assert.True(service.TryGetSource("ru", out _));
+        Assert.Equal(2, manifestACalls);
+    }
+
+    [Fact]
+    public async Task RefreshCatalogsAsync_UrlChangeEvictsCacheDropsOldValidatorsAndNotifiesContentCommitted()
+    {
+        var manifestVersion = 1;
+        string? seenIfNoneMatchForB = null;
+        var handler = new StubHttpHandler(req =>
+        {
+            var url = req.RequestUri!.AbsoluteUri;
+            if (url.EndsWith("manifest.json", StringComparison.Ordinal))
+            {
+                var path = manifestVersion == 1 ? "lists/a.txt" : "lists/b.txt";
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(
+                        $$"""{"schemaVersion":1,"lists":[{"id":"ru","name":"RU","path":"{{path}}","communityValue":1643}]}""",
+                        Encoding.UTF8, "application/json")
+                };
+            }
+            if (url.EndsWith("lists/a.txt", StringComparison.Ordinal))
+            {
+                var resp = new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("198.51.100.0/24\n", Encoding.UTF8, "text/plain")
+                };
+                resp.Headers.ETag = new EntityTagHeaderValue("\"etag-a\"");
+                return resp;
+            }
+            if (url.EndsWith("lists/b.txt", StringComparison.Ordinal))
+            {
+                seenIfNoneMatchForB = req.Headers.IfNoneMatch.FirstOrDefault()?.ToString();
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("203.0.113.0/24\n", Encoding.UTF8, "text/plain")
+                };
+            }
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        });
+
+        var httpFactory = new SingleClientFactory(new HttpClient(handler));
+        var providerFactory = new PrefixSourceProviderFactory([new HttpPrefixProvider(httpFactory, NullLogger<HttpPrefixProvider>.Instance)]);
+        var catalogLoader = new PrefixCatalogLoader(httpFactory, NullLogger<PrefixCatalogLoader>.Instance);
+
+        var config = new AppConfig
+        {
+            Bgp = new BgpConfig { Asn = 65444, RouterId = "10.0.0.1", KeepAlive = 60, HoldTime = 180 },
+            DefaultPrefixSource = "ru",
+            PrefixCatalogs =
+            [
+                new PrefixCatalogConfig { Name = "official", Url = "https://example.com/manifest.json" }
+            ]
+        };
+
+        var service = new PrefixSourceService(
+            config, providerFactory, NullLogger<PrefixSourceService>.Instance, catalogLoader: catalogLoader);
+        var committed = new List<string>();
+        service.ContentCommitted += name => committed.Add(name);
+
+        var v1 = await service.GetAsync("ru");
+        Assert.Equal("198.51.100.0/24", Assert.Single(v1).ToString());
+        Assert.True(service.TryGetCached("ru", out _));
+        committed.Clear();
+
+        // Manifest repoints "ru" from lists/a.txt to lists/b.txt.
+        manifestVersion = 2;
+        Assert.True(await service.RefreshCatalogsAsync());
+        Assert.Contains("ru", committed);
+        Assert.False(service.TryGetCached("ru", out _));
+
+        // Next GetAsync must fetch lists/b.txt cleanly without sending lists/a.txt's ETag.
+        var v2 = await service.GetAsync("ru");
+        Assert.Equal("203.0.113.0/24", Assert.Single(v2).ToString());
+        Assert.Null(seenIfNoneMatchForB);
+    }
+
+    private sealed class MutableTimeProvider(DateTimeOffset start) : TimeProvider
+    {
+        private DateTimeOffset _now = start;
+        public override DateTimeOffset GetUtcNow() => _now;
+        public void Advance(TimeSpan delta) => _now += delta;
     }
 
     private sealed class StubHttpHandler(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler

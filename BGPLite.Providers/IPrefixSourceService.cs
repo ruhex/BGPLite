@@ -83,6 +83,13 @@ public interface IPrefixSourceService
     Task<bool> RefreshCatalogsAsync(CancellationToken ct = default) => Task.FromResult(false);
 
     /// <summary>
+    /// Ensures all configured <c>PrefixCatalogs</c> have been loaded at least once, using a short
+    /// negative backoff when a prior startup fetch failed so callers do not hammer a down upstream.
+    /// Returns immediately once all configured catalogs are primed.
+    /// </summary>
+    Task EnsureCatalogsPrimedAsync(CancellationToken ct = default) => Task.CompletedTask;
+
+    /// <summary>
     /// Fired AFTER a source's freshly loaded content is committed to the cache and the load
     /// detected an actual change — on EVERY change-detecting entry point, including
     /// <see cref="RefreshAsync"/> (which deliberately never fires the <c>onSourceChanged</c>
