@@ -8,7 +8,10 @@
 
   <ItemGroup>
     <ProjectReference Include="..\BGPLite.Configuration\BGPLite.Configuration.csproj" />
-    <ProjectReference Include="..\BGPLite.Protocol\BGPLite.Protocol.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="BGPLite.Protocol" Version="0.1.0" />
   </ItemGroup>
 
   <ItemGroup>

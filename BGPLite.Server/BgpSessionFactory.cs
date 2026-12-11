@@ -1,5 +1,6 @@
 using BGPLite.Configuration;
 using BGPLite.Contracts;
+using BGPLite.Protocol.Transport;
 using BGPLite.Routing;
 using Microsoft.Extensions.Logging;
 

@@ -539,6 +539,98 @@ public class BgpSessionRouteOwnershipTests
         await TeardownAsync(session, run);
     }
 
+    /// <summary>
+    /// RFC 4271 §3.2/§9: re-announcing a previously installed prefix with our own ASN in AS_PATH
+    /// must implicitly withdraw the stale route owned by this peer.
+    /// </summary>
+    [Fact]
+    public async Task Reannounce_WithLocalAsnInAsPath_ImplicitlyWithdrawsPreviouslyInstalledRoute()
+    {
+        var routeTable = new RouteTable();
+        var (session, run, conn) = await EstablishAsync(routeTable);
+
+        conn.EnqueueFrame(AnnounceFrame(8, 0x0A));
+        await SettleAsync(conn, () => routeTable.Count == 1);
+        Assert.NotNull(routeTable.Get(TenSlashEight, 8));
+
+        // Peer re-announces 10/8 with AS_PATH containing local AS 65001.
+        var loopingAttributes = new byte[]
+        {
+            0x40, 0x01, 0x01, 0x00,
+            0x40, 0x02, 0x0A, 0x02, 0x02, 0x00, 0x00, 0x00, 0x64, 0x00, 0x00, 0xFD, 0xE9,
+            0x40, 0x03, 0x04, 0xC0, 0x00, 0x02, 0x01,
+        };
+        conn.EnqueueFrame(BuildAnnounce(loopingAttributes, 8, [0x0A]));
+        await SettleAsync(conn, () => routeTable.Count == 0);
+
+        Assert.Null(routeTable.Get(TenSlashEight, 8));
+        Assert.True(session.IsEstablished);
+        await TeardownAsync(session, run);
+    }
+
+    /// <summary>
+    /// RFC 4271 §3.2/§9: re-announcing a previously installed prefix with attributes rejected by the
+    /// incoming filter must implicitly withdraw the stale route owned by this peer.
+    /// </summary>
+    [Fact]
+    public async Task Reannounce_RejectedByIncomingFilter_ImplicitlyWithdrawsPreviouslyInstalledRoute()
+    {
+        var routeTable = new RouteTable();
+        var filter = new ToggleIncomingFilter { Accept = true };
+        var (session, run, conn) = await EstablishAsync(routeTable, filter: filter);
+
+        conn.EnqueueFrame(AnnounceFrame(8, 0x0A));
+        await SettleAsync(conn, () => routeTable.Count == 1);
+
+        filter.Accept = false;
+        conn.EnqueueFrame(AnnounceFrame(8, 0x0A));
+        await SettleAsync(conn, () => routeTable.Count == 0);
+
+        Assert.Null(routeTable.Get(TenSlashEight, 8));
+        Assert.True(session.IsEstablished);
+        await TeardownAsync(session, run);
+    }
+
+    /// <summary>
+    /// RFC 4271 §3.2/§9 + RFC 2545: re-announcing a previously installed IPv6 prefix with a
+    /// link-local-only IPv6 next hop must implicitly withdraw the stale IPv6 route.
+    /// </summary>
+    [Fact]
+    public async Task Reannounce_V6WithNonGlobalNextHop_ImplicitlyWithdrawsPreviouslyInstalledRoute()
+    {
+        var routeTable = new RouteTable();
+        var (session, run, conn) = await EstablishAsync(routeTable);
+
+        var v6Prefix = new IpPrefix(IPAddress.Parse("2001:db8::"), 32);
+        var globalNh = BgpConstants.ToUInt128(IPAddress.Parse("2001:db8::1"));
+        var linkLocalNh = BgpConstants.ToUInt128(IPAddress.Parse("fe80::1"));
+
+        var baseAttrs = UpdateCodec.BuildV6UpdateAttributes(65002, true, []);
+        conn.EnqueueMessage(new BgpUpdateMessage
+        {
+            PathAttributes = UpdateCodec.WithMpReachV6Attribute(baseAttrs, globalNh, [v6Prefix]),
+        });
+        await SettleAsync(conn, () => routeTable.Count == 1);
+
+        conn.EnqueueMessage(new BgpUpdateMessage
+        {
+            PathAttributes = UpdateCodec.WithMpReachV6Attribute(baseAttrs, linkLocalNh, [v6Prefix]),
+        });
+        await SettleAsync(conn, () => routeTable.Count == 0);
+
+        Assert.True(session.IsEstablished);
+        await TeardownAsync(session, run);
+    }
+
+    private sealed class ToggleIncomingFilter : IRouteFilter
+    {
+        private static readonly IReadOnlySet<uint> Empty = new HashSet<uint>();
+        public volatile bool Accept = true;
+        public bool AcceptIncoming(Route route, PeerConfig peer) => Accept;
+        public Task<IReadOnlySet<uint>> ResolveOutgoingAllowSetAsync(PeerConfig peer, CancellationToken ct = default) => Task.FromResult(Empty);
+        public bool AcceptOutgoing(Route route, PeerConfig peer, IReadOnlySet<uint> allowSet) => true;
+    }
+
     private sealed class RecordingPeerStore : IPeerStore
     {
         /// <summary>the per-peer MaxPrefix override returned by GetPeerMaxPrefixAsync

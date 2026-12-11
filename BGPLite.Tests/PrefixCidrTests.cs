@@ -101,17 +101,17 @@ public class PrefixCidrTests
     }
 
     /// <summary>
-    /// <c>byte.TryParse</c> with the default NumberStyles accepts a leading <c>+</c> sign, so
-    /// <c>1.2.3.4/+24</c> parses to length 24. This is benign (24 is valid, masking is identical to
-    /// <c>/24</c>, dedup is correct), but the behaviour is pinned here so a future tightening to
-    /// <c>NumberStyles.None</c> is a visible, tested change rather than a silent contract shift.
+    /// Prefix length parsing uses <c>NumberStyles.None</c>, rejecting leading <c>+</c> signs and
+    /// whitespace rather than silently accepting non-canonical CIDR strings.
     /// </summary>
-    [Fact]
-    public void TryParse_Accepts_Leading_Plus_Sign_In_Length()
+    [Theory]
+    [InlineData("1.2.3.4/+24")]
+    [InlineData("1.2.3.4/ 24")]
+    [InlineData("1.2.3.4/24 ")]
+    public void TryParse_Rejects_Leading_Plus_Sign_And_Whitespace_In_Length(string cidr)
     {
-        Assert.True(PrefixCidr.TryParse("1.2.3.4/+24", out var prefix, out var length));
-        Assert.Equal((byte)24, length);
-        Assert.Equal(0x01020300u, prefix); // masked to 1.2.3.0/24
+        Assert.False(PrefixCidr.TryParse(cidr, out _, out _));
+        Assert.False(PrefixCidr.TryParse(cidr, out _));
     }
 
     // ---- IPv4-only ----

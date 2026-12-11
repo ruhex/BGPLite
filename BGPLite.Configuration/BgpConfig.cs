@@ -109,6 +109,12 @@ public sealed class BgpConfig
         // AS 0 goes through the single validation point (see AsnValidation).
         AsnValidation.RequirePositive(Asn, "Bgp.Asn");
 
+        // RFC 6793 §4.1: AS_TRANS (23456) is reserved for tunneling 4-octet ASNs across 2-octet OPEN
+        // headers and cannot be configured as this speaker's own ASN.
+        if (Asn == BgpConstants.AsPath.AsTrans)
+            throw new InvalidOperationException(
+                $"Invalid configuration: Bgp.Asn must not be reserved AS_TRANS ({BgpConstants.AsPath.AsTrans}).");
+
         // The same unicast policy applies to local config and a peer's OPEN (RFC 4271 §6.2/§6.8).
         var routerIdValid = IPAddress.TryParse(RouterId, out var routerIdAddress)
             && routerIdAddress.AddressFamily == AddressFamily.InterNetwork

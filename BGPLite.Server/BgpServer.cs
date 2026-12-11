@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Sockets;
 using BGPLite.Configuration;
 using BGPLite.Protocol;
+using BGPLite.Protocol.Transport;
 using BGPLite.Routing;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
