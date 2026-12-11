@@ -30,7 +30,7 @@ PrefixSources:
   - Kind: http
     Name: openai
     Description: "OpenAI prefixes from ruhex/prefix-lists (integration test data)"
-    Url: "https://raw.githubusercontent.com/ruhex/prefix-lists/main/openai_prefixes.txt"
+    Url: "https://raw.githubusercontent.com/ruhex/prefix-lists/main/lists/services/openai.txt"
     Timeout: 30
     Community: "65001:110"
 
