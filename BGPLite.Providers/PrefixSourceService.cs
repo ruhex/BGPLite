@@ -204,8 +204,6 @@ public sealed class PrefixSourceService : IPrefixSourceService
                     var hasNew = newSnapshot.ByName.TryGetValue(name, out var newSrc);
                     if (!hadPrev || !hasNew || !SameFetchIdentity(oldSrc!, newSrc!))
                         _cache.TryRemove(name, out _);
-                    if (!hasNew)
-                        _locks.TryRemove(name, out _);
                 }
 
                 Volatile.Write(ref _effectiveSources, newSnapshot);

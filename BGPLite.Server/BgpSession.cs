@@ -43,6 +43,7 @@ public sealed class BgpSession : IBgpSessionHandler, IRouteOwner, IDisposable
 
     private int _effectiveMaxPrefix;
     private bool _maxPrefixesWarned;
+    private int _everInstalled;
     private volatile bool _v6SuppressedNoMpWarned;
     private volatile bool _v6SuppressedNoNextHopWarned;
     private int _disposed;
@@ -416,18 +417,15 @@ public sealed class BgpSession : IBgpSessionHandler, IRouteOwner, IDisposable
 
     Task IBgpSessionHandler.OnClosedAsync(BgpSessionContext context, BgpTeardownSummary summary)
     {
-        // Fast O(owned) flush via _installedPrefixes — zero global RouteTable scan for receive-only
-        // peers (99% of route-server sessions).
+        // Fast O(1) skip for receive-only peers (99% of route-server sessions); for any peer that
+        // ever installed a route, owner-wide cleanup guarantees zero orphaned routes even under
+        // concurrent ownership transitions.
         var flushed = 0;
-        if (Volatile.Read(ref _installedCount) > 0 || !_installedPrefixes.IsEmpty)
+        if (Volatile.Read(ref _everInstalled) != 0)
         {
-            foreach (var pair in _installedPrefixes)
-            {
-                if (_installedPrefixes.TryRemove(pair.Key, out _))
-                    Interlocked.Decrement(ref _installedCount);
-                if (_routeTable.RemoveOwnedBy(pair.Key.Address, pair.Key.Length, pair.Key.IsIpv4, owner: this))
-                    flushed++;
-            }
+            _installedPrefixes.Clear();
+            Volatile.Write(ref _installedCount, 0);
+            flushed = _routeTable.RemoveAllOwnedBy(this);
         }
         if (flushed > 0)
         {
@@ -479,11 +477,18 @@ public sealed class BgpSession : IBgpSessionHandler, IRouteOwner, IDisposable
 
         var cap = Volatile.Read(ref _effectiveMaxPrefix);
         if (cap > 0 && !_installedPrefixes.ContainsKey(nlri) && Volatile.Read(ref _installedCount) >= cap)
-            return InboundUpdateAction.Reset(
-                BgpConstants.Error.Cease,
-                BgpConstants.SubError.CeaseMaxPrefixes,
-                $"Peer {_peer} exceeded the per-peer prefix limit ({cap}); session reset per RFC 4486");
+        {
+            // Confirm live dictionary count before resetting in case a concurrent OnOwnershipLost
+            // callback removed an entry just before decrementing _installedCount.
+            var liveCount = _installedPrefixes.Count;
+            if (liveCount >= cap)
+                return InboundUpdateAction.Reset(
+                    BgpConstants.Error.Cease,
+                    BgpConstants.SubError.CeaseMaxPrefixes,
+                    $"Peer {_peer} exceeded the per-peer prefix limit ({cap}); session reset per RFC 4486");
+        }
 
+        Volatile.Write(ref _everInstalled, 1);
         if (_installedPrefixes.TryAdd(nlri, 0))
             Interlocked.Increment(ref _installedCount);
         _routeTable.AddOrUpdate(route, owner: this);

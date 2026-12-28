@@ -128,7 +128,15 @@ public sealed partial class PrefixCatalogLoader(
                 var doc = await JsonSerializer.DeserializeAsync<CatalogManifest>(ms, JsonOptions, token)
                     ?? throw new InvalidOperationException($"Prefix catalog '{catalogName}' deserialized to null.");
 
-                var sources = ProjectEntries(doc, catalog, effectiveManifestUri, defaultCommunityAsn, catalogName);
+                var sameOrigin = Uri.Compare(
+                    manifestUri,
+                    effectiveManifestUri,
+                    UriComponents.SchemeAndServer,
+                    UriFormat.Unescaped,
+                    StringComparison.OrdinalIgnoreCase) == 0;
+                var sources = ProjectEntries(
+                    doc, catalog, effectiveManifestUri, defaultCommunityAsn, catalogName,
+                    allowHeaders: sameOrigin);
                 return new CatalogLoadResult(
                     sources,
                     NotModified: false,
@@ -147,7 +155,8 @@ public sealed partial class PrefixCatalogLoader(
         PrefixCatalogConfig catalog,
         Uri manifestUri,
         uint defaultCommunityAsn,
-        string catalogName)
+        string catalogName,
+        bool allowHeaders = true)
     {
         if (doc.SchemaVersion != 1)
             throw new InvalidOperationException(
@@ -244,7 +253,7 @@ public sealed partial class PrefixCatalogLoader(
                 Community = primaryCommunity,
                 DeprecatedCommunities = deprecated,
                 Timeout = catalog.Timeout,
-                Headers = catalog.Headers,
+                Headers = allowHeaders ? catalog.Headers : null,
             });
         }
 
