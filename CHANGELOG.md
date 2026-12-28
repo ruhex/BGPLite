@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.7.1](https://github.com/ruhex/BGPLite/compare/v1.7.0...v1.7.1) (2026-12-28)
+
+
+### Bug Fixes
+
+* address CodeRabbit review findings and bump BGPLite.Protocol to 0.3.1 ([c464df2](https://github.com/ruhex/BGPLite/commit/c464df2adf2ecf4079c9d4b3eb85fc1793ead729)), closes [#678](https://github.com/ruhex/BGPLite/issues/678)
+* **api:** fix upsert tcpMd5, 0:0 community collision, XFF invalid-hop stop, IPv6 scopeId/240/4 validation, atomic Dispose, streaming responses, config validation ([e9e65cb](https://github.com/ruhex/BGPLite/commit/e9e65cb1872eba53c36111d96e747ec6d300b1f6)), closes [#674](https://github.com/ruhex/BGPLite/issues/674)
+* **api:** set SQLite busy_timeout before WAL pragma, run WAL once per DB file, load Communities in PeerRoutingView ([466695d](https://github.com/ruhex/BGPLite/commit/466695dff39ee31e206d58a44940b95a4fbcf202)), closes [#673](https://github.com/ruhex/BGPLite/issues/673)
+* **host:** harden host services disposal, DI scope validation, and auto-refresh loop ([9aa946f](https://github.com/ruhex/BGPLite/commit/9aa946f3cbdf3c508fb50780905bf0758ad5347e)), closes [#675](https://github.com/ruhex/BGPLite/issues/675)
+* **providers:** preserve weak ETags, include Asn in source cache key, harden IPv6 SSRF ranges, fix cache lock/budget leaks, zero-alloc parsing ([5f75936](https://github.com/ruhex/BGPLite/commit/5f759365646031ef4aba757e81a03cbc82dd68d5)), closes [#672](https://github.com/ruhex/BGPLite/issues/672)
+* **server:** drain session tasks on StopAsync, keep Established on initial-dump DB fault, fix startup cap timer leak, O(1) route ownership ([de17cf7](https://github.com/ruhex/BGPLite/commit/de17cf73afd98544f6ad3a3a3b0d2f9ed38f71ef)), closes [#671](https://github.com/ruhex/BGPLite/issues/671)
+
+
+### Performance Improvements
+
+* **routing:** O(1) IRouteOwner callback, overflow-safe in-place aggregation, sorted communities, allocation-free filter ([3d70c1a](https://github.com/ruhex/BGPLite/commit/3d70c1a1064354124603ac86465cdfd05087728d)), closes [#670](https://github.com/ruhex/BGPLite/issues/670)
+
 ## [1.7.0](https://github.com/ruhex/BGPLite/compare/v1.6.0...v1.7.0) (2026-12-11)
 
 
