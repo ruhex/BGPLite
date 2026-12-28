@@ -54,4 +54,5 @@ public sealed record PeerRoutingView(
     List<string> CustomPrefixes,
     List<uint> CustomAsns,
     List<CustomSourceView> UserSources,
-    int? MaxPrefix = null);
+    int? MaxPrefix = null,
+    IReadOnlySet<uint>? Communities = null);
