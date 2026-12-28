@@ -116,7 +116,8 @@ public sealed class BgpConfig
                 $"Invalid configuration: Bgp.Asn must not be reserved AS_TRANS ({BgpConstants.AsPath.AsTrans}).");
 
         // The same unicast policy applies to local config and a peer's OPEN (RFC 4271 §6.2/§6.8).
-        var routerIdValid = IPAddress.TryParse(RouterId, out var routerIdAddress)
+        var routerIdValid = PrefixCidr.IsCanonicalIpv4(RouterId)
+            && IPAddress.TryParse(RouterId, out var routerIdAddress)
             && routerIdAddress.AddressFamily == AddressFamily.InterNetwork
             && OpenNegotiator.IsValidBgpIdentifier(BgpConstants.IPAddressToUint(routerIdAddress));
         if (!routerIdValid)
