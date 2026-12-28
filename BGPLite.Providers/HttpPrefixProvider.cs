@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
@@ -106,8 +107,8 @@ public sealed class HttpPrefixProvider(
         // Conditional request — send validators from the prior load. GitHub raw, CDNs, and
         // most HTTP servers support ETag / Last-Modified and reply 304 Not Modified (no body) when
         // the content hasn't changed, making the periodic check ~1 KB instead of a full re-download.
-        if (etag is not null)
-            request.Headers.IfNoneMatch.Add(new EntityTagHeaderValue(etag));
+        if (etag is not null && EntityTagHeaderValue.TryParse(etag, out var parsedEtag))
+            request.Headers.IfNoneMatch.Add(parsedEtag);
         if (lastModified is not null)
             request.Headers.IfModifiedSince = lastModified;
 
@@ -125,7 +126,7 @@ public sealed class HttpPrefixProvider(
                 if (response.StatusCode == HttpStatusCode.NotModified)
                 {
                     logger.LogDebug("Source '{Name}' (http): 304 Not Modified", sourceName);
-                    var updatedEtag = response.Headers.ETag?.Tag;
+                    var updatedEtag = response.Headers.ETag?.ToString();
                     var updatedLm = response.Content.Headers.LastModified;
                     return SourceLoadResult.NotModifiedResult(updatedEtag ?? etag, updatedLm ?? lastModified);
                 }
@@ -151,7 +152,7 @@ public sealed class HttpPrefixProvider(
                 // they could draw a 304 for a different representation and keep the target's
                 // prefixes. Only the configured URL's own 200 yields validators.
                 var direct = hop == 0;
-                var newEtag = direct ? response.Headers.ETag?.Tag : null;
+                var newEtag = direct ? response.Headers.ETag?.ToString() : null;
                 var newLm = direct ? response.Content.Headers.LastModified : null;
 
                 if (response.Content.Headers.ContentLength is long contentLength && contentLength > MaxResponseBytes)
@@ -160,14 +161,21 @@ public sealed class HttpPrefixProvider(
 
                 using var stream = await response.Content.ReadAsStreamAsync(linkedToken);
                 using var ms = new MemoryStream();
-                var buffer = new byte[8192];
-                int read;
-                while ((read = await stream.ReadAsync(buffer, linkedToken)) > 0)
+                var buffer = ArrayPool<byte>.Shared.Rent(8192);
+                try
                 {
-                    ms.Write(buffer, 0, read);
-                    if (ms.Length > MaxResponseBytes)
-                        throw new InvalidOperationException(
-                            $"Prefix source '{sourceName}': response exceeded {MaxResponseBytes} bytes during stream.");
+                    int read;
+                    while ((read = await stream.ReadAsync(buffer.AsMemory(0, 8192), linkedToken)) > 0)
+                    {
+                        ms.Write(buffer, 0, read);
+                        if (ms.Length > MaxResponseBytes)
+                            throw new InvalidOperationException(
+                                $"Prefix source '{sourceName}': response exceeded {MaxResponseBytes} bytes during stream.");
+                    }
+                }
+                finally
+                {
+                    ArrayPool<byte>.Shared.Return(buffer);
                 }
 
                 var text = Encoding.UTF8.GetString(ms.GetBuffer(), 0, (int)ms.Length);

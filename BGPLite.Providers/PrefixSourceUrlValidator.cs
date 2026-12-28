@@ -29,13 +29,17 @@ public static class PrefixSourceUrlValidator
         // IPv6 non-public ranges.
         IPNetwork.Parse("::1/128"),             // IPv6 loopback
         IPNetwork.Parse("::/128"),              // IPv6 unspecified
+        IPNetwork.Parse("100::/64"),            // IPv6 discard-only (RFC 6666)
         IPNetwork.Parse("fc00::/7"),            // IPv6 unique-local
         IPNetwork.Parse("fe80::/10"),           // IPv6 link-local
+        IPNetwork.Parse("fec0::/10"),           // IPv6 deprecated site-local
+        IPNetwork.Parse("ff00::/8"),            // IPv6 multicast
         // IPv6 forms that EMBED a non-public IPv4 address — without these, an attacker
         // controlling DNS can return an IPv6 address whose embedded IPv4 reaches an internal host:
         IPNetwork.Parse("2002::/16"),           // 6to4 — last 32 bits encode an IPv4 (e.g. 2002:ac10:1:: → 172.16.0.1)
         IPNetwork.Parse("2001::/32"),           // Teredo — can embed private IPv4 in the last 32 bits
         IPNetwork.Parse("::ffff:0:0/96"),       // IPv4-mapped (also caught by IsIPv4MappedToIPv6, defense in depth)
+        IPNetwork.Parse("::ffff:0:0:0/96"),     // IPv4-translated (RFC 2765)
         IPNetwork.Parse("::/96"),               // IPv4-compatible (deprecated ::a.b.c.d form)
         IPNetwork.Parse("64:ff9b::/96"),        // NAT64 well-known — a DNS64 name can embed any IPv4 here
         IPNetwork.Parse("64:ff9b:1::/48"),      // NAT64 local-use (RFC 8215) — same IPv4-embedding hazard as the well-known prefix

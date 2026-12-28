@@ -115,8 +115,14 @@ public sealed class RipeStatPrefixCache
         {
             lock (_gateSync)
             {
-                _inflight.AddOrUpdate(asn, 0, (_, count) => count - 1);
-                _inflight.TryRemove(new KeyValuePair<uint, int>(asn, 0));
+                var remaining = _inflight.AddOrUpdate(asn, 0, (_, count) => count - 1);
+                if (remaining <= 0)
+                {
+                    _inflight.TryRemove(new KeyValuePair<uint, int>(asn, 0));
+                    // Clean up orphaned gates (e.g. cancelled cold lookup that never populated _cache).
+                    if (!_cache.ContainsKey(asn))
+                        ((ICollection<KeyValuePair<uint, SemaphoreSlim>>)_locks).Remove(new KeyValuePair<uint, SemaphoreSlim>(asn, gate));
+                }
             }
         }
     }

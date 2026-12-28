@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
@@ -57,7 +58,7 @@ public sealed partial class PrefixCatalogLoader(
         timeoutCts?.CancelAfter(TimeSpan.FromSeconds(seconds));
         var token = timeoutCts?.Token ?? ct;
 
-        using var request = new HttpRequestMessage(HttpMethod.Get, manifestUri);
+        var request = new HttpRequestMessage(HttpMethod.Get, manifestUri);
         if (catalog.Headers is { Count: > 0 } headers)
             foreach (var (key, value) in headers)
                 if (!request.Headers.TryAddWithoutValidation(key, value))
@@ -70,42 +71,75 @@ public sealed partial class PrefixCatalogLoader(
         if (lastModified is not null)
             request.Headers.IfModifiedSince = lastModified;
 
-        using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
-        if (response.StatusCode == HttpStatusCode.NotModified)
+        var syntheticSource = new PrefixSourceConfig { Kind = "http", Name = catalog.Name, Url = catalog.Url };
+        try
         {
-            return new CatalogLoadResult(
-                [],
-                NotModified: true,
-                ETag: response.Headers.ETag?.ToString() ?? etag,
-                LastModified: response.Content.Headers.LastModified ?? lastModified);
+            for (var hop = 0; ; hop++)
+            {
+                using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
+                if (response.StatusCode == HttpStatusCode.NotModified)
+                {
+                    return new CatalogLoadResult(
+                        [],
+                        NotModified: true,
+                        ETag: response.Headers.ETag?.ToString() ?? etag,
+                        LastModified: response.Content.Headers.LastModified ?? lastModified);
+                }
+
+                if (response.StatusCode is >= HttpStatusCode.MultipleChoices and < HttpStatusCode.BadRequest)
+                {
+                    if (hop == HttpPrefixProvider.MaxRedirects)
+                        throw new InvalidOperationException(
+                            $"Prefix catalog '{catalogName}': more than {HttpPrefixProvider.MaxRedirects} redirects — giving up.");
+                    var target = HttpPrefixProvider.RedirectTarget(
+                        syntheticSource, request.RequestUri!, response.StatusCode, response.Headers.Location);
+                    request.Dispose();
+                    request = new HttpRequestMessage(HttpMethod.Get, target);
+                    continue;
+                }
+
+                response.EnsureSuccessStatusCode();
+
+                var direct = hop == 0;
+                var effectiveManifestUri = request.RequestUri!;
+
+                if (response.Content.Headers.ContentLength is > MaxManifestBytes)
+                    throw new InvalidOperationException($"Prefix catalog '{catalogName}' exceeds {MaxManifestBytes}-byte limit.");
+
+                await using var stream = await response.Content.ReadAsStreamAsync(token);
+                using var ms = new MemoryStream();
+                var buf = ArrayPool<byte>.Shared.Rent(8192);
+                try
+                {
+                    int read;
+                    while ((read = await stream.ReadAsync(buf.AsMemory(0, 8192), token)) > 0)
+                    {
+                        if (ms.Length + read > MaxManifestBytes)
+                            throw new InvalidOperationException($"Prefix catalog '{catalogName}' exceeds {MaxManifestBytes}-byte limit.");
+                        ms.Write(buf, 0, read);
+                    }
+                }
+                finally
+                {
+                    ArrayPool<byte>.Shared.Return(buf);
+                }
+
+                ms.Position = 0;
+                var doc = await JsonSerializer.DeserializeAsync<CatalogManifest>(ms, JsonOptions, token)
+                    ?? throw new InvalidOperationException($"Prefix catalog '{catalogName}' deserialized to null.");
+
+                var sources = ProjectEntries(doc, catalog, effectiveManifestUri, defaultCommunityAsn, catalogName);
+                return new CatalogLoadResult(
+                    sources,
+                    NotModified: false,
+                    ETag: direct ? response.Headers.ETag?.ToString() : null,
+                    LastModified: direct ? response.Content.Headers.LastModified : null);
+            }
         }
-
-        response.EnsureSuccessStatusCode();
-
-        if (response.Content.Headers.ContentLength is > MaxManifestBytes)
-            throw new InvalidOperationException($"Prefix catalog '{catalogName}' exceeds {MaxManifestBytes}-byte limit.");
-
-        await using var stream = await response.Content.ReadAsStreamAsync(token);
-        using var ms = new MemoryStream();
-        var buf = new byte[8192];
-        int read;
-        while ((read = await stream.ReadAsync(buf, token)) > 0)
+        finally
         {
-            if (ms.Length + read > MaxManifestBytes)
-                throw new InvalidOperationException($"Prefix catalog '{catalogName}' exceeds {MaxManifestBytes}-byte limit.");
-            ms.Write(buf, 0, read);
+            request.Dispose();
         }
-
-        ms.Position = 0;
-        var doc = await JsonSerializer.DeserializeAsync<CatalogManifest>(ms, JsonOptions, token)
-            ?? throw new InvalidOperationException($"Prefix catalog '{catalogName}' deserialized to null.");
-
-        var sources = ProjectEntries(doc, catalog, manifestUri, defaultCommunityAsn, catalogName);
-        return new CatalogLoadResult(
-            sources,
-            NotModified: false,
-            ETag: response.Headers.ETag?.ToString(),
-            LastModified: response.Content.Headers.LastModified);
     }
 
     internal IReadOnlyList<PrefixSourceConfig> ProjectEntries(

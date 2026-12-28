@@ -423,22 +423,28 @@ public sealed class PrefixService : IPrefixService
         var lists = _config.RipeStat?.AsnLists ?? [];
 
         var allAsns = lists.SelectMany(l => l.Asns).Distinct().ToList();
-        foreach (var asn in allAsns)
+        if (allAsns.Count > 0)
         {
-            try
+            using var gate = new SemaphoreSlim(MaxDegreeOfParallelism, MaxDegreeOfParallelism);
+            var tasks = allAsns.Select(async asn =>
             {
-                await GetPrefixesAsync(asn, ct);
-                _logger?.LogInformation("WarmUp: AS{Asn} cached", asn);
-            }
-            // Host shutdown unwinds the loop, not a WARN per remaining ASN.
-            // Filter CALLER cancellation — a foreign-token OCE (body deadline on a
-            // cold ASN, escaping RipeStatPrefixCache's no-stale rethrow) is a per-ASN fetch
-            // failure like any other; unfiltered, one cold timeout aborted the whole warm-up.
-            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-            catch (Exception ex)
-            {
-                _logger?.LogWarning(ex, "WarmUp: AS{Asn} failed", asn);
-            }
+                await gate.WaitAsync(ct);
+                try
+                {
+                    await GetPrefixesAsync(asn, ct);
+                    _logger?.LogInformation("WarmUp: AS{Asn} cached", asn);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                catch (Exception ex)
+                {
+                    _logger?.LogWarning(ex, "WarmUp: AS{Asn} failed", asn);
+                }
+                finally
+                {
+                    gate.Release();
+                }
+            }).ToArray();
+            await Task.WhenAll(tasks);
         }
 
         // Pre-load all configured prefix sources (file/HTTP/...) into the in-memory cache.
