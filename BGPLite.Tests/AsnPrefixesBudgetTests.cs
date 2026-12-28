@@ -47,7 +47,7 @@ public sealed class AsnPrefixesBudgetTests : IDisposable
         var port = FreeTcpPort();
         var config = new AppConfig
         {
-            Bgp = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1" },
+            Bgp = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1" },
             ApiListen = "127.0.0.1",
             ApiPort = port,
         };
@@ -87,7 +87,7 @@ public sealed class AsnPrefixesBudgetTests : IDisposable
         var port = FreeTcpPort();
         var config = new AppConfig
         {
-            Bgp = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1" },
+            Bgp = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1" },
             ApiListen = "127.0.0.1",
             ApiPort = port,
         };

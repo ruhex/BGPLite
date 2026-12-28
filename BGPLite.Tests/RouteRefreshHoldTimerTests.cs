@@ -87,7 +87,7 @@ public class RouteRefreshHoldTimerTests
         using var serverSock = listener.Accept();
 
         var store = new GatedStore();
-        var cfg = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1", HoldTime = 3, KeepAlive = 1 };
+        var cfg = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1", HoldTime = 3, KeepAlive = 1 };
         using var session = new BgpSession(
             new SocketBgpConnection(serverSock),
             new PeerConfig { Address = "127.0.0.1" },

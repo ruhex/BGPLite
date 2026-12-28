@@ -157,7 +157,7 @@ public class BgpSessionInitialDumpKeepAliveTests
     private static BgpSession NewSession(IRouteAssembler assembler, IBgpConnection conn, TimeProvider time, ushort holdTime = HoldTime) => new(
         conn,
         new PeerConfig { Address = "127.0.0.1" },
-        new BgpConfig { Asn = 65001, RouterId = "127.0.0.1", HoldTime = holdTime, KeepAlive = KeepAlive },
+        new BgpConfig { Asn = 65001, RouterId = "198.51.100.1", HoldTime = holdTime, KeepAlive = KeepAlive },
         new RouteTable(),
         AllowAllFilter.Instance,
         new BgpMetrics(),
@@ -404,14 +404,15 @@ public class BgpSessionInitialDumpKeepAliveTests
 
         var after = conn.Sent.Skip(handshake).Select(f => BgpMessageReader.ReadMessage(f)).ToList();
         Assert.NotEqual(BgpFsmState.Established, session.State);
-        var notification = Assert.Single(after.OfType<BgpNotificationMessage>());
-        Assert.Equal(BgpConstants.Error.Cease, notification.ErrorCode);
-        Assert.Equal(handshake + 2, conn.Sent.Count);   // the failed UPDATE attempt + the Cease, nothing else
+        // Transport threw IOException ("Connection reset by peer"): BgPLite.Protocol 0.3.0 latches
+        // PeerClosed and does not attempt a futile Cease NOTIFICATION write onto the broken socket.
+        Assert.Empty(after.OfType<BgpNotificationMessage>());
+        Assert.Equal(handshake + 1, conn.Sent.Count);   // the failed UPDATE attempt, nothing else
 
         // The keepalive loop is gone: later ticks send nothing.
         time.Advance(TimeSpan.FromSeconds(KeepAlive * 4));
         await Task.Delay(50);
-        Assert.Equal(handshake + 2, conn.Sent.Count);
+        Assert.Equal(handshake + 1, conn.Sent.Count);
         session.Dispose();
     }
 
@@ -476,7 +477,7 @@ public class BgpSessionInitialDumpKeepAliveTests
         var session = new BgpSession(
             conn,
             new PeerConfig { Address = "127.0.0.1" },
-            new BgpConfig { Asn = 65001, RouterId = "127.0.0.1", HoldTime = 0, KeepAlive = 0, MaxPrefixesPerPeer = 100 },
+            new BgpConfig { Asn = 65001, RouterId = "198.51.100.1", HoldTime = 0, KeepAlive = 0, MaxPrefixesPerPeer = 100 },
             routeTable,
             AllowAllFilter.Instance,
             new BgpMetrics(),
@@ -567,7 +568,7 @@ public class BgpSessionInitialDumpKeepAliveTests
         var session = new BgpSession(
             conn,
             new PeerConfig { Address = "127.0.0.1" },
-            new BgpConfig { Asn = 65001, RouterId = "127.0.0.1", HoldTime = HoldTime, KeepAlive = KeepAlive },
+            new BgpConfig { Asn = 65001, RouterId = "198.51.100.1", HoldTime = HoldTime, KeepAlive = KeepAlive },
             new RouteTable(),
             AllowAllFilter.Instance,
             new BgpMetrics(),

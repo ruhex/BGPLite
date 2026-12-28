@@ -170,7 +170,7 @@ internal sealed class UserSourceCache
                     throw;
                 }
 
-                EvictIfAtCapacity(url, prefixes.Count);
+                EvictIfAtCapacity(url);
                 _cache[url] = (prefixes, _timeProvider.GetUtcNow().UtcDateTime, Negative: false);
                 return prefixes;
             }
@@ -216,13 +216,9 @@ internal sealed class UserSourceCache
     /// finishes on its own reference and a fresh caller GetOrAdd's a new gate, so the worst case is
     /// one duplicate idempotent GET, never a correctness loss.
     /// </summary>
-    private void EvictIfAtCapacity(string insertingUrl, int incomingPrefixes = 0)
+    private void EvictIfAtCapacity(string insertingUrl)
     {
-        var alreadyPresent = _cache.ContainsKey(insertingUrl);
-        var currentTotal = incomingPrefixes > 0 ? TrackedPrefixes : 0;
-        var overEntryCap = !alreadyPresent && _cache.Count >= _maxEntries;
-        var overPrefixBudget = incomingPrefixes > 0 && currentTotal + incomingPrefixes > _maxTotalPrefixes;
-        if (!overEntryCap && !overPrefixBudget) return;
+        if (_cache.ContainsKey(insertingUrl) || _cache.Count < _maxEntries) return;
 
         var now = _timeProvider.GetUtcNow().UtcDateTime;
         var toEvict = new HashSet<string>();
@@ -230,27 +226,18 @@ internal sealed class UserSourceCache
         {
             var ttl = entry.Negative ? _negativeTtl : _positiveTtl;
             if (now - entry.CachedAt >= ttl)
-            {
                 toEvict.Add(key);
-                if (!entry.Negative)
-                    currentTotal -= entry.List.Count;
-            }
         }
-        // Evict oldest entries until BOTH entry cap and total prefix budget are satisfied.
-        if ((!alreadyPresent && _cache.Count - toEvict.Count >= _maxEntries)
-            || (incomingPrefixes > 0 && currentTotal + incomingPrefixes > _maxTotalPrefixes))
+        // Still at/over cap after dropping expired? Evict oldest remaining until count < _maxEntries.
+        if (_cache.Count - toEvict.Count >= _maxEntries)
         {
             var oldest = _cache
-                .Where(kvp => kvp.Key != insertingUrl && !toEvict.Contains(kvp.Key))
+                .Where(kvp => !toEvict.Contains(kvp.Key))
                 .OrderBy(kvp => kvp.Value.CachedAt);
             foreach (var kvp in oldest)
             {
                 toEvict.Add(kvp.Key);
-                if (!kvp.Value.Negative)
-                    currentTotal -= kvp.Value.List.Count;
-                if ((alreadyPresent || _cache.Count - toEvict.Count < _maxEntries)
-                    && (incomingPrefixes == 0 || currentTotal + incomingPrefixes <= _maxTotalPrefixes))
-                    break;
+                if (_cache.Count - toEvict.Count < _maxEntries) break;
             }
         }
 

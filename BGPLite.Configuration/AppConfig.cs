@@ -142,7 +142,9 @@ public sealed class AppConfig
         {
             var listen = ApiListen.Trim();
             var isValidListen = listen is "localhost" or "*" or "+"
-                || (IPAddress.TryParse(listen, out var listenIp) && !listen.StartsWith('[') && listenIp.ScopeId == 0);
+                || (IPAddress.TryParse(listen, out var listenIp)
+                    && !listen.StartsWith('[')
+                    && (listenIp.AddressFamily == AddressFamily.InterNetwork || listenIp.ScopeId == 0));
             if (!isValidListen)
                 throw new InvalidOperationException(
                     $"Invalid configuration: ApiListen must be 'localhost', '+', '*', or an unbracketed IP address (got '{ApiListen}').");

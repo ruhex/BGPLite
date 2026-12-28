@@ -118,7 +118,7 @@ public class PeerInputValidationTests
     {
         var config = new AppConfig
         {
-            Bgp = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1" },
+            Bgp = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1" },
             RipeStat = new RipeStatConfig { AsnLists = [new AsnList { Name = "ru" }] },
             PrefixSources = [new PrefixSourceConfig { Name = "cloud", Kind = "http", Url = "https://example.com/x" }],
         };

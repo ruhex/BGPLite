@@ -56,7 +56,7 @@ public class PeerMd5BootstrapTests
         await store.SavePeerConfigurationAsync(
             "192.0.2.10", 65010, null, [], [], [], md5Password: "secret");
         using var server = new BgpServer(
-            new AppConfig { Bgp = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1" } },
+            new AppConfig { Bgp = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1" } },
             new RouteTable(), AllowAllFilter.Instance, new BgpMetrics(),
             new NoopSessionFactory(), NullLogger<BgpServer>.Instance);
         server.ListenPort = 0;

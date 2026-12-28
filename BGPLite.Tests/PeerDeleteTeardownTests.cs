@@ -274,7 +274,7 @@ public sealed class PeerDeleteTeardownTests
     private static BgpSession NewSession(ScriptedConnection conn) => new(
         conn,
         new PeerConfig { Address = "127.0.0.1" },
-        new BgpConfig { Asn = 65001, RouterId = "127.0.0.1", HoldTime = 0, KeepAlive = 0 },
+        new BgpConfig { Asn = 65001, RouterId = "198.51.100.1", HoldTime = 0, KeepAlive = 0 },
         new RouteTable(),
         AllowAllFilter.Instance,
         new BgpMetrics(),
@@ -305,7 +305,7 @@ public sealed class PeerDeleteTeardownTests
 
     private static RouteAssembler NewAssembler(PeerStore store)
     {
-        var config = new AppConfig { Bgp = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1" } };
+        var config = new AppConfig { Bgp = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1" } };
         return new RouteAssembler(
             new InertPrefixService(),
             store,

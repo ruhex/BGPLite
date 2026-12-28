@@ -127,7 +127,7 @@ public class RefreshDebounceTests
     {
         var (server, client) = ConnectedPair();
         var store = new GatedCountingStore();
-        var cfg = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1", HoldTime = 0, KeepAlive = 0 };
+        var cfg = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1", HoldTime = 0, KeepAlive = 0 };
         var session = new BgpSession(
             new SocketBgpConnection(server),
             new PeerConfig { Address = "127.0.0.1" },

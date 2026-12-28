@@ -60,7 +60,7 @@ public sealed class ManagementApiShutdownTests : IDisposable
             {
                 ApiListen = "127.0.0.1",
                 ApiPort = port,
-                Bgp = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1" },
+                Bgp = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1" },
                 RipeStat = new RipeStatConfig { AsnLists = [new AsnList { Name = "ru", Country = "RU" }] }
             };
             _api = new ManagementApi(
@@ -122,7 +122,7 @@ public sealed class ManagementApiShutdownTests : IDisposable
             {
                 ApiListen = "127.0.0.1",
                 ApiPort = port,
-                Bgp = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1" },
+                Bgp = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1" },
                 RipeStat = new RipeStatConfig { AsnLists = [new AsnList { Name = "ru", Country = "RU" }] }
             };
             _api = new ManagementApi(
@@ -177,7 +177,7 @@ public sealed class ManagementApiShutdownTests : IDisposable
             {
                 ApiListen = "127.0.0.1",
                 ApiPort = port,
-                Bgp = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1" },
+                Bgp = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1" },
                 RipeStat = new RipeStatConfig { AsnLists = [new AsnList { Name = "ru", Country = "RU" }] }
             };
             _api = new ManagementApi(
@@ -228,7 +228,7 @@ public sealed class ManagementApiShutdownTests : IDisposable
         {
             ApiListen = "127.0.0.1",
             ApiPort = port,
-            Bgp = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1" }
+            Bgp = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1" }
         };
         _api = new ManagementApi(
             new PeerStore(new StaticOptionsFactory(new DbContextOptionsBuilder<BgpDbContext>().UseSqlite(_connection).Options)),
@@ -262,7 +262,7 @@ public sealed class ManagementApiShutdownTests : IDisposable
             {
                 ApiListen = "127.0.0.1",
                 ApiPort = port,
-                Bgp = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1" }
+                Bgp = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1" }
             };
             _api = new ManagementApi(
                 new PeerStore(new StaticOptionsFactory(new DbContextOptionsBuilder<BgpDbContext>().UseSqlite(_connection).Options)),
@@ -322,7 +322,7 @@ public sealed class ManagementApiShutdownTests : IDisposable
                 {
                     ApiListen = "127.0.0.1",
                     ApiPort = FreeTcpPort(),
-                    Bgp = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1" }
+                    Bgp = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1" }
                 };
                 _api = new ManagementApi(
                     new PeerStore(new StaticOptionsFactory(new DbContextOptionsBuilder<BgpDbContext>().UseSqlite(_connection).Options)),

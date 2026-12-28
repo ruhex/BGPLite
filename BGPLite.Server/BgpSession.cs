@@ -698,12 +698,11 @@ public sealed class BgpSession : IBgpSessionHandler, IRouteOwner, IDisposable
         }
 
         using var bound = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        using var budgetTimer = new CancellationTokenSource(budget, _timeProvider);
-        using var lookupCts = CancellationTokenSource.CreateLinkedTokenSource(bound.Token, budgetTimer.Token);
-        var lookup = RefreshPerPeerCapAsync(lookupCts.Token, cancellationToken);
+        bound.CancelAfter(budget);
+        var lookup = RefreshPerPeerCapAsync(bound.Token, cancellationToken);
         try
         {
-            await lookup.WaitAsync(budget, _timeProvider);
+            await lookup.WaitAsync(budget);
         }
         catch (TimeoutException)
         {

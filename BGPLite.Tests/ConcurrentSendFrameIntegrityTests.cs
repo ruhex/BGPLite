@@ -24,7 +24,7 @@ public class ConcurrentSendFrameIntegrityTests
     {
         var conn = new ScriptedConnection();
         var routeTable = new RouteTable();
-        var config = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1", HoldTime = 0, KeepAlive = 0 };
+        var config = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1", HoldTime = 0, KeepAlive = 0 };
 
         // Seed unowned routes: the SharedTableRouteAssembler advertises exactly these, so every
         // refresh cycle emits multiple 100-NLRI batches — real interleave would corrupt them.

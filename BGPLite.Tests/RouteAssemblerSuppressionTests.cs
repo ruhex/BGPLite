@@ -123,7 +123,7 @@ public class RouteAssemblerSuppressionTests
     {
         // A custom 91.108.0.0/16 overrides a YouTube-like source whose /22s
         // (arriving here through the custom-ASN path) sit inside it.
-        var config = new AppConfig { Bgp = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1" } };
+        var config = new AppConfig { Bgp = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1" } };
         var assembler = new RouteAssembler(
             new StubPrefixService(("91.108.4.0", 22), ("91.108.8.0", 22)),
             new ConfiguredPeerStore(["91.108.0.0/16"], [64512]),
@@ -143,7 +143,7 @@ public class RouteAssemblerSuppressionTests
     [Fact]
     public async Task BuildOutboundRoutes_NestedCustomPrefixes_BothAdvertised_SourceSuppressed()
     {
-        var config = new AppConfig { Bgp = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1" } };
+        var config = new AppConfig { Bgp = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1" } };
         var assembler = new RouteAssembler(
             new StubPrefixService(("10.2.3.0", 24)),
             new ConfiguredPeerStore(["10.0.0.0/8", "10.1.0.0/16"], [64512]),

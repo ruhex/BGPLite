@@ -31,7 +31,7 @@ public sealed class RouteAssemblerPolicyTests
 
     private static AppConfig Config() => new()
     {
-        Bgp = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1" },
+        Bgp = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1" },
         RipeStat = new RipeStatConfig
         {
             AsnLists =
@@ -185,7 +185,7 @@ public sealed class RouteAssemblerPolicyTests
     {
         var config = new AppConfig
         {
-            Bgp = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1" },
+            Bgp = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1" },
             RipeStat = new RipeStatConfig
             {
                 AsnLists =
@@ -242,7 +242,7 @@ public sealed class RouteAssemblerPolicyTests
         var logger = new CapturingLogger();
         var config = new AppConfig
         {
-            Bgp = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1" },
+            Bgp = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1" },
             RipeStat = new RipeStatConfig { AsnLists = null! }
         };
         var store = new ConfiguredPeerStore { Subscriptions = ["tier1"] };

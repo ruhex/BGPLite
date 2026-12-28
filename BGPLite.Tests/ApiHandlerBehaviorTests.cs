@@ -93,7 +93,7 @@ public sealed class ApiHandlerBehaviorTests : IDisposable
     {
         var store = new PeerStore(new StaticOptionsFactory(new DbContextOptionsBuilder<BgpDbContext>().UseSqlite(_connection).Options));
         var id = (await store.SavePeerConfigurationAsync("198.51.100.7", 65090, null, [], [("10.0.0.0", (byte)8)], [])).Id;
-        _port = await StartAsync(new AppConfig { Bgp = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1" } });
+        _port = await StartAsync(new AppConfig { Bgp = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1" } });
         _client = new HttpClient();
 
         using var response = await _client.GetAsync($"http://127.0.0.1:{_port}/api/peers/{id}/prefixes?format=txt");
@@ -116,7 +116,7 @@ public sealed class ApiHandlerBehaviorTests : IDisposable
         var prefixes = new ExportPrefixService();
         var config = new AppConfig
         {
-            Bgp = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1" },
+            Bgp = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1" },
             RipeStat = new RipeStatConfig { AsnLists = [new AsnList { Name = "asn", Asns = [65010] }] },
             PrefixSources = [new PrefixSourceConfig { Name = "configured", Kind = "file", Path = "nets.txt" }]
         };
@@ -142,7 +142,7 @@ public sealed class ApiHandlerBehaviorTests : IDisposable
             "198.51.100.8", 65091, null, ["asn"], [("198.51.100.0", (byte)24)], []);
         var config = new AppConfig
         {
-            Bgp = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1" },
+            Bgp = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1" },
             RipeStat = new RipeStatConfig { AsnLists = [new AsnList { Name = "asn", Asns = [65010] }] }
         };
         _port = await StartAsync(config, prefixService: new ExportPrefixService { FailAsns = true });
@@ -165,7 +165,7 @@ public sealed class ApiHandlerBehaviorTests : IDisposable
             "198.51.100.9", 65092, null, ["asn"], [], []);
         var config = new AppConfig
         {
-            Bgp = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1" },
+            Bgp = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1" },
             RipeStat = new RipeStatConfig { AsnLists = [new AsnList { Name = "asn", Asns = [65010, 65020] }] }
         };
         _port = await StartAsync(config, prefixService: new ExportPrefixService { PartialAsns = true });
@@ -185,7 +185,7 @@ public sealed class ApiHandlerBehaviorTests : IDisposable
     {
         var config = new AppConfig
         {
-            Bgp = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1" },
+            Bgp = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1" },
             CorsAllowedOrigins = ["http://example.com"],
             ApiRateLimit = new ApiRateLimitConfig { Enabled = true, TokenLimit = 2, TokensPerPeriod = 1000, PeriodSeconds = 3600 },
         };
@@ -212,7 +212,7 @@ public sealed class ApiHandlerBehaviorTests : IDisposable
     [Fact]
     public async Task MaxRequestBodyBytes_HotReloaded_AppliesToSubsequentRequests()
     {
-        var config = new AppConfig { Bgp = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1" } };
+        var config = new AppConfig { Bgp = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1" } };
         _port = await StartAsync(config);
         _client = new HttpClient();
 
@@ -242,7 +242,7 @@ public sealed class ApiHandlerBehaviorTests : IDisposable
     [Fact]
     public async Task MaxPrefix_CreateValidate_DetailRoundtrip()
     {
-        var config = new AppConfig { Bgp = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1" } };
+        var config = new AppConfig { Bgp = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1" } };
         _port = await StartAsync(config);
         _client = new HttpClient();
 
@@ -292,7 +292,7 @@ public sealed class ApiHandlerBehaviorTests : IDisposable
     [Fact]
     public async Task MaxPrefix_CreateShapedResave_WithoutTheField_KeepsTheStoredLimit()
     {
-        var config = new AppConfig { Bgp = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1" } };
+        var config = new AppConfig { Bgp = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1" } };
         _port = await StartAsync(config);
         _client = new HttpClient();
         const string peer = """{"ip":"198.51.100.19","asn":65019}""";
@@ -346,7 +346,7 @@ public sealed class ApiHandlerBehaviorTests : IDisposable
     [Fact]
     public async Task CustomAsns_CappedPerPeer_OnCreateAndUpdate()
     {
-        var config = new AppConfig { Bgp = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1" } };
+        var config = new AppConfig { Bgp = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1" } };
         _port = await StartAsync(config);
         _client = new HttpClient();
         var store = new PeerStore(new StaticOptionsFactory(new DbContextOptionsBuilder<BgpDbContext>().UseSqlite(_connection).Options));
@@ -387,7 +387,7 @@ public sealed class ApiHandlerBehaviorTests : IDisposable
         // TCP-MD5 arming exists on Linux only — the macOS/unsupported-platform contract
         // (400 on write, tcpMd5:false on read) is pinned by the platform-specific tests below.
         if (!OperatingSystem.IsLinux()) return;
-        var config = new AppConfig { Bgp = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1" } };
+        var config = new AppConfig { Bgp = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1" } };
         _port = await StartAsync(config);
         _client = new HttpClient();
         const string secret = "tcp-md5-s3cret";
@@ -449,7 +449,7 @@ public sealed class ApiHandlerBehaviorTests : IDisposable
         if (!OperatingSystem.IsLinux()) return;
         var sessions = new RecordingSessions();
         _port = await StartAsync(
-            new AppConfig { Bgp = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1" } },
+            new AppConfig { Bgp = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1" } },
             sessions);
         _client = new HttpClient();
 
@@ -487,7 +487,7 @@ public sealed class ApiHandlerBehaviorTests : IDisposable
         // answering tcpMd5:true reported a security feature that never existed on this host.
         if (!OperatingSystem.IsMacOS()) return; // the Linux write path is covered above
 
-        _port = await StartAsync(new AppConfig { Bgp = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1" } });
+        _port = await StartAsync(new AppConfig { Bgp = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1" } });
         _client = new HttpClient();
 
         using var create = await _client.PostAsync($"http://127.0.0.1:{_port}/api/peers",
@@ -509,7 +509,7 @@ public sealed class ApiHandlerBehaviorTests : IDisposable
         var saved = await store.SavePeerConfigurationAsync(
             "198.51.100.11", 65014, null, [], [], [], md5Password: "legacy-secret");
 
-        _port = await StartAsync(new AppConfig { Bgp = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1" } });
+        _port = await StartAsync(new AppConfig { Bgp = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1" } });
         _client = new HttpClient();
 
         using var detail = await _client.GetAsync($"http://127.0.0.1:{_port}/api/peers/{saved.Id}");
@@ -538,7 +538,7 @@ public sealed class ApiHandlerBehaviorTests : IDisposable
             "198.51.100.12", 65015, null, [], [], [], md5Password: "unarmed-secret");
 
         _port = await StartAsync(
-            new AppConfig { Bgp = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1" } },
+            new AppConfig { Bgp = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1" } },
             sessions: new UnarmedSessions());
         _client = new HttpClient();
 
@@ -563,7 +563,7 @@ public sealed class ApiHandlerBehaviorTests : IDisposable
     public async Task DuplicatePeerValues_Return400WithFieldValueIndexes_AndDoNotMutateStore(
         bool update, string field, string values, string duplicate)
     {
-        _port = await StartAsync(new AppConfig { Bgp = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1" } });
+        _port = await StartAsync(new AppConfig { Bgp = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1" } });
         _client = new HttpClient();
         var store = new PeerStore(new StaticOptionsFactory(new DbContextOptionsBuilder<BgpDbContext>().UseSqlite(_connection).Options));
         var saved = update
@@ -604,7 +604,7 @@ public sealed class ApiHandlerBehaviorTests : IDisposable
     {
         _port = await StartAsync(new AppConfig
         {
-            Bgp = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1" },
+            Bgp = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1" },
             RipeStat = new RipeStatConfig
             {
                 AsnLists =
@@ -644,7 +644,7 @@ public sealed class ApiHandlerBehaviorTests : IDisposable
     {
         var config = new AppConfig
         {
-            Bgp = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1" },
+            Bgp = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1" },
             RipeStat = new RipeStatConfig
             {
                 AsnLists =
@@ -686,7 +686,7 @@ public sealed class ApiHandlerBehaviorTests : IDisposable
     [Fact]
     public async Task NonCanonicalPeerIp_Returns400_WithoutRewritingTargetHost()
     {
-        _port = await StartAsync(new AppConfig { Bgp = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1" } });
+        _port = await StartAsync(new AppConfig { Bgp = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1" } });
         _client = new HttpClient();
         var store = new PeerStore(new StaticOptionsFactory(new DbContextOptionsBuilder<BgpDbContext>().UseSqlite(_connection).Options));
 
@@ -705,7 +705,7 @@ public sealed class ApiHandlerBehaviorTests : IDisposable
         if (!OperatingSystem.IsLinux()) return;
         var sessions = new ThrowingMd5Sessions();
         _port = await StartAsync(
-            new AppConfig { Bgp = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1" } },
+            new AppConfig { Bgp = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1" } },
             sessions);
         _client = new HttpClient();
 
@@ -731,7 +731,7 @@ public sealed class ApiHandlerBehaviorTests : IDisposable
     {
         if (!OperatingSystem.IsLinux()) return;
         _port = await StartAsync(
-            new AppConfig { Bgp = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1" } },
+            new AppConfig { Bgp = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1" } },
             sessions: new ThrowingMd5Sessions());
         _client = new HttpClient();
         var store = new PeerStore(new StaticOptionsFactory(new DbContextOptionsBuilder<BgpDbContext>().UseSqlite(_connection).Options));
@@ -757,7 +757,7 @@ public sealed class ApiHandlerBehaviorTests : IDisposable
         if (!OperatingSystem.IsLinux()) return;
         var sessions = new ThrowingMd5Sessions();
         _port = await StartAsync(
-            new AppConfig { Bgp = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1" } },
+            new AppConfig { Bgp = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1" } },
             sessions);
         _client = new HttpClient();
         var store = new PeerStore(new StaticOptionsFactory(new DbContextOptionsBuilder<BgpDbContext>().UseSqlite(_connection).Options));
@@ -792,7 +792,7 @@ public sealed class ApiHandlerBehaviorTests : IDisposable
         using (var boot = new BgpDbContext(dbOptions))
             BgpDbContext.Initialize(boot);
         _port = await StartAsync(
-            new AppConfig { Bgp = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1" } },
+            new AppConfig { Bgp = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1" } },
             sessions, dbOptions: dbOptions);
         _client = new HttpClient();
         var store = new PeerStore(new StaticOptionsFactory(dbOptions));
@@ -837,7 +837,7 @@ public sealed class ApiHandlerBehaviorTests : IDisposable
         using (var boot = new BgpDbContext(dbOptions))
             BgpDbContext.Initialize(boot);
         _port = await StartAsync(
-            new AppConfig { Bgp = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1" } },
+            new AppConfig { Bgp = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1" } },
             sessions, logger, dbOptions: dbOptions);
         _client = new HttpClient();
         var store = new PeerStore(new StaticOptionsFactory(dbOptions));
@@ -886,7 +886,7 @@ public sealed class ApiHandlerBehaviorTests : IDisposable
     {
         var sessions = new RecordingSessions();
         _port = await StartAsync(
-            new AppConfig { Bgp = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1" } },
+            new AppConfig { Bgp = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1" } },
             sessions);
         _client = new HttpClient();
         var store = new PeerStore(new StaticOptionsFactory(new DbContextOptionsBuilder<BgpDbContext>().UseSqlite(_connection).Options));
@@ -1101,7 +1101,7 @@ public sealed class ApiHandlerBehaviorTests : IDisposable
         var store = new PeerStore(new StaticOptionsFactory(new DbContextOptionsBuilder<BgpDbContext>().UseSqlite(_connection).Options));
         var id = (await store.SavePeerConfigurationAsync("198.51.100.7", 65090, null, [], [], [])).Id;
         var logger = new RecordingLogger();
-        _port = await StartAsync(new AppConfig { Bgp = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1" } }, logger: logger);
+        _port = await StartAsync(new AppConfig { Bgp = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1" } }, logger: logger);
         _client = new HttpClient();
 
         var body = JsonSerializer.Serialize(new { name = "leaky", url = "http://127.0.0.1:9/list?token=SECRET123" });
@@ -1174,7 +1174,7 @@ public sealed class ApiHandlerBehaviorTests : IDisposable
 
     private static AppConfig WithSources(params string[] names) => new()
     {
-        Bgp = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1" },
+        Bgp = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1" },
         PrefixSources = names.Select(n => new PrefixSourceConfig { Name = n, Kind = "http", Url = $"https://example.com/{n}" }).ToList(),
     };
 
@@ -1310,7 +1310,7 @@ public sealed class ApiHandlerBehaviorTests : IDisposable
         _port = await StartAsync(
             new AppConfig
             {
-                Bgp = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1" },
+                Bgp = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1" },
                 RipeStat = new RipeStatConfig { AsnLists = [new AsnList { Name = "stuck", Asns = [65011, 65012] }] }
             },
             prefixService: new HangingCountPrefixService());
@@ -1340,7 +1340,7 @@ public sealed class ApiHandlerBehaviorTests : IDisposable
     {
         var config = new AppConfig
         {
-            Bgp = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1" },
+            Bgp = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1" },
             PrefixSources = [new PrefixSourceConfig { Name = "fresh", Kind = "stub" }]
         };
         var push = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1378,7 +1378,7 @@ public sealed class ApiHandlerBehaviorTests : IDisposable
     {
         var config = new AppConfig
         {
-            Bgp = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1" },
+            Bgp = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1" },
             PrefixSources = [new PrefixSourceConfig { Name = "apple", Kind = "stub" }]
         };
         var push = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1452,7 +1452,7 @@ public sealed class ApiHandlerBehaviorTests : IDisposable
         // (the 1 MiB body cap bounds ONE request; the DB rows outlive it).
         var store = new PeerStore(new StaticOptionsFactory(new DbContextOptionsBuilder<BgpDbContext>().UseSqlite(_connection).Options));
         var id = (await store.SavePeerConfigurationAsync("198.51.100.8", 65091, null, [], [], [])).Id;
-        _port = await StartAsync(new AppConfig { Bgp = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1" } });
+        _port = await StartAsync(new AppConfig { Bgp = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1" } });
         _client = new HttpClient();
 
         var longName = new string('n', ManagementApi.MaxSourceNameLength + 1);
@@ -1489,7 +1489,7 @@ public sealed class ApiHandlerBehaviorTests : IDisposable
     public async Task CreatePeer_CorsSimpleContentType_IsRejected_NoPeerCreated(string mediaType)
     {
         var store = new PeerStore(new StaticOptionsFactory(new DbContextOptionsBuilder<BgpDbContext>().UseSqlite(_connection).Options));
-        _port = await StartAsync(new AppConfig { Bgp = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1" } });
+        _port = await StartAsync(new AppConfig { Bgp = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1" } });
         _client = new HttpClient();
 
         var body = JsonSerializer.Serialize(new { ip = "203.0.113.66", asn = 65099, description = "csrf-pwned" });
@@ -1516,7 +1516,7 @@ public sealed class ApiHandlerBehaviorTests : IDisposable
         // URL. A drive-by page must not be able to seed one.
         var store = new PeerStore(new StaticOptionsFactory(new DbContextOptionsBuilder<BgpDbContext>().UseSqlite(_connection).Options));
         var id = (await store.SavePeerConfigurationAsync("198.51.100.7", 65090, null, [], [], [])).Id;
-        _port = await StartAsync(new AppConfig { Bgp = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1" } });
+        _port = await StartAsync(new AppConfig { Bgp = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1" } });
         _client = new HttpClient();
 
         var body = JsonSerializer.Serialize(new { name = "pwn", url = "https://evil.example/list.txt" });
@@ -1538,7 +1538,7 @@ public sealed class ApiHandlerBehaviorTests : IDisposable
     {
         // Defence in depth: Sec-Fetch-Site is set by the browser and needs no allowlist, so a
         // cross-site request is refused even if a client skips preflighting.
-        _port = await StartAsync(new AppConfig { Bgp = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1" } });
+        _port = await StartAsync(new AppConfig { Bgp = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1" } });
         _client = new HttpClient();
 
         var body = JsonSerializer.Serialize(new { ip = "203.0.113.77", asn = 65098, description = "pwned" });
@@ -1558,7 +1558,7 @@ public sealed class ApiHandlerBehaviorTests : IDisposable
     {
         // The operator's own UI is same-origin; it must keep working.
         var store = new PeerStore(new StaticOptionsFactory(new DbContextOptionsBuilder<BgpDbContext>().UseSqlite(_connection).Options));
-        _port = await StartAsync(new AppConfig { Bgp = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1" } });
+        _port = await StartAsync(new AppConfig { Bgp = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1" } });
         _client = new HttpClient();
 
         var body = JsonSerializer.Serialize(new { ip = "198.51.100.9", asn = 65097, description = "legit" });
@@ -1578,7 +1578,7 @@ public sealed class ApiHandlerBehaviorTests : IDisposable
     public async Task CreatePeer_JsonContentType_WithoutFetchMetadata_IsAccepted()
     {
         // CLI / curl / script clients send no Sec-Fetch-Site at all. They must not be broken.
-        _port = await StartAsync(new AppConfig { Bgp = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1" } });
+        _port = await StartAsync(new AppConfig { Bgp = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1" } });
         _client = new HttpClient();
 
         var body = JsonSerializer.Serialize(new { ip = "198.51.100.10", asn = 65096, description = "cli" });
@@ -1596,7 +1596,7 @@ public sealed class ApiHandlerBehaviorTests : IDisposable
         // fix would break it. AddCorsHeaders runs before the OPTIONS short-circuit for this reason.
         _port = await StartAsync(new AppConfig
         {
-            Bgp = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1" },
+            Bgp = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1" },
             CorsAllowedOrigins = ["http://example.com"],
         });
         _client = new HttpClient();
@@ -1623,7 +1623,7 @@ public sealed class ApiHandlerBehaviorTests : IDisposable
         var id = (await store.SavePeerConfigurationAsync("198.51.100.20", 65090, null, [], [], [])).Id;
         _port = await StartAsync(new AppConfig
         {
-            Bgp = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1" },
+            Bgp = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1" },
             CorsAllowedOrigins = ["http://example.com"],
         });
         _client = new HttpClient();
@@ -1648,7 +1648,7 @@ public sealed class ApiHandlerBehaviorTests : IDisposable
         // body-reading routes require one.
         var store = new PeerStore(new StaticOptionsFactory(new DbContextOptionsBuilder<BgpDbContext>().UseSqlite(_connection).Options));
         var id = (await store.SavePeerConfigurationAsync("198.51.100.21", 65090, null, [], [], [])).Id;
-        _port = await StartAsync(new AppConfig { Bgp = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1" } });
+        _port = await StartAsync(new AppConfig { Bgp = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1" } });
         _client = new HttpClient();
 
         using var request = new HttpRequestMessage(HttpMethod.Delete, $"http://127.0.0.1:{_port}/api/peers/{id}")
