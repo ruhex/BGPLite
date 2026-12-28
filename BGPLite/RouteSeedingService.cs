@@ -37,8 +37,15 @@ internal sealed class RouteSeedingService(
 {
     private readonly CancellationTokenSource _cts = new();
     private Task? _seedTask;
+    private int _disposed;
 
-    public void Dispose() => _cts.Dispose();
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) == 1)
+            return;
+        _cts.Cancel();
+        _cts.Dispose();
+    }
 
     public Task StartAsync(CancellationToken cancellationToken)
     {
@@ -114,7 +121,7 @@ internal sealed class RouteSeedingService(
                 // (Warning above) the configured string was invalid and the source went out untagged.
                 logger.LogInformation("Source '{Name}': {Count} prefixes{Community}",
                     source.Name, prefixes.Count,
-                    communities.Length == 0 ? "" : $" community={source.Community}");
+                    communities.Length == 0 ? "" : $" community={string.Join(",", communities.Select(CommunityCodec.Format))}");
             }
 
             logger.LogInformation("Loaded routes: {RouteCount} — warming RIPEstat cache", routeTable.Count);
