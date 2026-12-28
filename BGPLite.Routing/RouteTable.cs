@@ -4,6 +4,15 @@ using BGPLite.Protocol;
 namespace BGPLite.Routing;
 
 /// <summary>
+/// Direct O(1) ownership-loss callback implemented by route-owning sessions to avoid O(N_sessions)
+/// multicast event fan-out and delegate-array reallocations on connect/disconnect storms.
+/// </summary>
+public interface IRouteOwner
+{
+    void OnOwnershipLost((UInt128 Prefix, byte Length, bool IsIpv4) key);
+}
+
+/// <summary>
 /// The shared route table. Each entry records which session installed it, so a withdrawal can be a
 /// compare-and-remove against the current owner rather than a delete by prefix.
 /// <para>
@@ -75,7 +84,11 @@ public sealed class RouteTable
                 // Raised AFTER the swap wins; a stale previous-owner read only means a late
                 // notification, which the remove-if-present handlers tolerate.
                 if (!ReferenceEquals(existing.Owner, owner) && existing.Owner is not null)
+                {
+                    if (existing.Owner is IRouteOwner directOwner)
+                        directOwner.OnOwnershipLost(route.Key);
                     EntryOwnershipLost?.Invoke(existing.Owner, route.Key);
+                }
                 return false; // replaced an entry that was still present — no count transition
             }
         }
@@ -148,7 +161,19 @@ public sealed class RouteTable
     /// </summary>
     public int RemoveAllOwnedBy(object owner)
     {
-        return RemoveAllOwnedBy(owner, isIpv4: true) + RemoveAllOwnedBy(owner, isIpv4: false);
+        ArgumentNullException.ThrowIfNull(owner);
+
+        var removed = 0;
+        foreach (var pair in _routes)
+        {
+            if (!ReferenceEquals(pair.Value.Owner, owner))
+                continue;
+            if (((ICollection<KeyValuePair<(UInt128 Prefix, byte Length, bool IsIpv4), Entry>>)_routes).Remove(pair))
+                removed++;
+        }
+        if (removed > 0)
+            Interlocked.Add(ref _count, -removed);
+        return removed;
     }
 
     /// <summary>
@@ -244,11 +269,9 @@ public sealed class RouteTable
 
     public void Clear()
     {
-        // TryRemove loop rather than _routes.Clear(): each successful removal decrements the
-        // maintained counter, keeping the 1:1 mutation↔transition invariant even when a writer
-        // adds concurrently with the clear.
-        foreach (var key in _routes.Keys)
-            if (_routes.TryRemove(key, out _))
+        // TryRemove loop over _routes directly (avoids _routes.Keys full-snapshot allocation).
+        foreach (var pair in _routes)
+            if (_routes.TryRemove(pair.Key, out _))
                 Interlocked.Decrement(ref _count);
     }
 }

@@ -49,9 +49,17 @@ public sealed class PeerCommunityFilter : IRouteFilter
         return false;
     }
 
-    private static bool HasWellKnownSuppressingCommunity(Route route, bool isEbgp) =>
-        route.Communities.Contains(BgpConstants.Community.NoAdvertise) ||
-        (isEbgp && (
-            route.Communities.Contains(BgpConstants.Community.NoExport) ||
-            route.Communities.Contains(BgpConstants.Community.NoExportSubconfed)));
+    private static bool HasWellKnownSuppressingCommunity(Route route, bool isEbgp)
+    {
+        var comms = route.Communities;
+        for (var i = 0; i < comms.Count; i++)
+        {
+            var c = comms[i];
+            if (c == BgpConstants.Community.NoAdvertise)
+                return true;
+            if (isEbgp && (c == BgpConstants.Community.NoExport || c == BgpConstants.Community.NoExportSubconfed))
+                return true;
+        }
+        return false;
+    }
 }
