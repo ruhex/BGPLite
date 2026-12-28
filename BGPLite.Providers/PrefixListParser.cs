@@ -20,21 +20,17 @@ public static class PrefixListParser
     public static IReadOnlyList<IpPrefix> Parse(string text)
     {
         var result = new List<IpPrefix>();
+        var span = text.AsSpan();
 
-        // Strip a leading UTF-8 BOM (\uFEFF): string.Trim() does not remove it (it is not in the
-        // Char.IsWhiteSpace set), so without this the first line of a BOM-prefixed list is silently
-        // dropped — a common shape for files saved on Windows / some CDNs.
-        if (text.Length > 0 && text[0] == '\uFEFF')
-            text = text[1..];
+        // Strip a leading UTF-8 BOM (\uFEFF): string.Trim() does not remove it.
+        if (span.Length > 0 && span[0] == '\uFEFF')
+            span = span[1..];
 
-        foreach (var raw in text.Split('\n'))
+        foreach (var raw in span.EnumerateLines())
         {
             var line = raw.Trim();
             if (line.Length == 0 || line[0] == '#') continue;
 
-            // Delegate to the canonical parser: host-bit masking, /0 rejection, family
-            // handling (IPv4 1..32, IPv6 1..128) — one policy, shared with the API and the BGP
-            // send path.
             if (!PrefixCidr.TryParse(line, out var prefix))
                 continue;
             result.Add(prefix);

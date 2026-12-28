@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Net;
 using System.Text.Json;
 using BGPLite.Configuration;
@@ -56,27 +57,33 @@ public sealed class RipeStatProvider
         bodyCts.CancelAfter(TimeSpan.FromSeconds(Math.Max(10, _config.TimeoutSeconds)));
         await using var stream = await response.Content.ReadAsStreamAsync(bodyCts.Token);
         using var buffered = new MemoryStream();
-        var readBuffer = new byte[8192];
-        int read;
-        while ((read = await stream.ReadAsync(readBuffer, bodyCts.Token)) > 0)
+        var readBuffer = ArrayPool<byte>.Shared.Rent(8192);
+        try
         {
-            buffered.Write(readBuffer, 0, read);
-            if (buffered.Length > MaxResponseBytes)
-                throw new InvalidOperationException(
-                    $"RIPEstat response for AS{asn} exceeded {MaxResponseBytes} bytes during stream.");
+            int read;
+            while ((read = await stream.ReadAsync(readBuffer.AsMemory(0, 8192), bodyCts.Token)) > 0)
+            {
+                buffered.Write(readBuffer, 0, read);
+                if (buffered.Length > MaxResponseBytes)
+                    throw new InvalidOperationException(
+                        $"RIPEstat response for AS{asn} exceeded {MaxResponseBytes} bytes during stream.");
+            }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(readBuffer);
         }
         using var doc = JsonDocument.Parse(new ReadOnlyMemory<byte>(buffered.GetBuffer(), 0, (int)buffered.Length));
 
         var data = doc.RootElement.GetProperty("data").GetProperty("prefixes");
-        var result = new List<IpPrefix>();
-
-        // Both family sections are OPTIONAL in the response (an ASN may originate only v4 or only
-        // v6) — a missing section contributes nothing rather than throwing.
-        result.AddRange(ParseFamily(asn, data, "v4"));
-        result.AddRange(ParseFamily(asn, data, "v6"));
+        var v4 = ParseFamily(asn, data, "v4");
+        var v6 = ParseFamily(asn, data, "v6");
+        var result = new List<IpPrefix>(v4.Count + v6.Count);
+        result.AddRange(v4);
+        result.AddRange(v6);
 
         _logger.LogInformation("AS{Asn}: fetched {Count} prefixes ({V4} IPv4 + {V6} IPv6)",
-            asn, result.Count, result.Count(p => p.IsIpv4), result.Count(p => !p.IsIpv4));
+            asn, result.Count, v4.Count, v6.Count);
         return result;
     }
 

@@ -204,6 +204,8 @@ public sealed class PrefixSourceService : IPrefixSourceService
                     var hasNew = newSnapshot.ByName.TryGetValue(name, out var newSrc);
                     if (!hadPrev || !hasNew || !SameFetchIdentity(oldSrc!, newSrc!))
                         _cache.TryRemove(name, out _);
+                    if (!hasNew)
+                        _locks.TryRemove(name, out _);
                 }
 
                 Volatile.Write(ref _effectiveSources, newSnapshot);
@@ -576,15 +578,18 @@ public sealed class PrefixSourceService : IPrefixSourceService
     private static bool SamePrefixes(IReadOnlyList<IpPrefix> a, IReadOnlyList<IpPrefix> b)
     {
         if (a.Count != b.Count) return false;
-        // Fast path: if both happen to be in the same order (common — file sources, cached HTTP),
-        // SequenceEqual is O(n) with no allocation.
         if (a.SequenceEqual(b)) return true;
-        // Slow path: order differs — compare as sorted sequences. IpPrefix's own comparison is
-        // family-first (IsIpv4, then address, then length), so an IPv4 key can never equal an
-        // IPv6 one even when the numeric address and length agree.
-        var sa = a.OrderBy(x => x).ToArray();
-        var sb = b.OrderBy(x => x).ToArray();
-        return sa.SequenceEqual(sb);
+
+        var sa = new IpPrefix[a.Count];
+        var sb = new IpPrefix[b.Count];
+        for (var i = 0; i < a.Count; i++)
+        {
+            sa[i] = a[i];
+            sb[i] = b[i];
+        }
+        Array.Sort(sa);
+        Array.Sort(sb);
+        return sa.AsSpan().SequenceEqual(sb);
     }
 
     private bool TryGetFresh(string name, string sourceKey, out IReadOnlyList<IpPrefix> list)
@@ -603,13 +608,14 @@ public sealed class PrefixSourceService : IPrefixSourceService
     }
 
     private static string GetSourceCacheKey(PrefixSourceConfig source) =>
-        $"{source.Kind}|{source.Url ?? source.Path ?? ""}";
+        $"{source.Kind}|{source.Url ?? source.Path ?? source.Asn?.ToString() ?? ""}";
 
     private static bool SameFetchIdentity(PrefixSourceConfig a, PrefixSourceConfig b)
     {
         if (!string.Equals(a.Kind, b.Kind, StringComparison.Ordinal)
             || !string.Equals(a.Url, b.Url, StringComparison.Ordinal)
-            || !string.Equals(a.Path, b.Path, StringComparison.Ordinal))
+            || !string.Equals(a.Path, b.Path, StringComparison.Ordinal)
+            || a.Asn != b.Asn)
             return false;
 
         var ah = a.Headers;

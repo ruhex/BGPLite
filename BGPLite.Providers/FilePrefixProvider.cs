@@ -1,3 +1,4 @@
+using System.Buffers;
 using BGPLite.Configuration;
 using Microsoft.Extensions.Logging;
 
@@ -51,18 +52,25 @@ public sealed class FilePrefixProvider(ILogger<FilePrefixProvider> logger) : IPr
                 throw new InvalidOperationException(
                     $"Prefix file for source '{source.Name}' is {fs.Length} bytes — over the {HttpPrefixProvider.MaxResponseBytes}-byte cap.");
             using var ms = new MemoryStream(capacity: (int)Math.Min(fs.Length, HttpPrefixProvider.MaxResponseBytes));
-            var buffer = new byte[81920];
-            int read;
-            long total = 0;
-            while ((read = await fs.ReadAsync(buffer, ct)) > 0)
+            var buffer = ArrayPool<byte>.Shared.Rent(81920);
+            try
             {
-                total += read;
-                if (total > HttpPrefixProvider.MaxResponseBytes)
-                    throw new InvalidOperationException(
-                        $"Prefix file for source '{source.Name}' grew past the {HttpPrefixProvider.MaxResponseBytes}-byte cap while reading.");
-                ms.Write(buffer, 0, read);
+                int read;
+                long total = 0;
+                while ((read = await fs.ReadAsync(buffer.AsMemory(0, 81920), ct)) > 0)
+                {
+                    total += read;
+                    if (total > HttpPrefixProvider.MaxResponseBytes)
+                        throw new InvalidOperationException(
+                            $"Prefix file for source '{source.Name}' grew past the {HttpPrefixProvider.MaxResponseBytes}-byte cap while reading.");
+                    ms.Write(buffer, 0, read);
+                }
             }
-            text = System.Text.Encoding.UTF8.GetString(ms.ToArray());
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(buffer);
+            }
+            text = System.Text.Encoding.UTF8.GetString(ms.GetBuffer(), 0, (int)ms.Length);
         }
         var prefixes = PrefixListParser.Parse(text);
         logger.LogInformation("Source '{Name}' (file): loaded {Count} prefixes from {Path}", source.Name, prefixes.Count, fullPath);
