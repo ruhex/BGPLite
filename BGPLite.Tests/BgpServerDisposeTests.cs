@@ -24,7 +24,7 @@ namespace BGPLite.Tests;
 public class BgpServerDisposeTests
 {
     private static BgpServer NewServer() => new(
-        new AppConfig { Bgp = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1" } },
+        new AppConfig { Bgp = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1" } },
         new RouteTable(),
         AllowAllFilter.Instance,
         new BgpMetrics(),

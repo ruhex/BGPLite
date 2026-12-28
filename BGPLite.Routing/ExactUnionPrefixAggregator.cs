@@ -73,8 +73,8 @@ public sealed class ExactUnionPrefixAggregator : IPrefixAggregator
                     IsIpv4 = isIpv4,
                     PrefixLength = length,
                     NextHop = template.NextHop,
-                    Communities = key.Communities,
-                    LargeCommunities = key.LargeCommunities
+                    Communities = template.Communities,
+                    LargeCommunities = template.LargeCommunities
                 });
             }
         }

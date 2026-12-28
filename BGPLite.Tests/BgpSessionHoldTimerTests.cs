@@ -217,7 +217,7 @@ public class BgpSessionHoldTimerTests
     {
         var time = new FakeTimeProvider();
         var conn = new FakeBgpConnection();
-        var bgpConfig = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1", HoldTime = 9, KeepAlive = 3 };
+        var bgpConfig = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1", HoldTime = 9, KeepAlive = 3 };
         using var session = new BgpSession(
             conn,
             new PeerConfig { Address = "127.0.0.1" },
@@ -271,7 +271,7 @@ public class BgpSessionHoldTimerTests
         var bgpConfig = new BgpConfig
         {
             Asn = 65001,
-            RouterId = "127.0.0.1",
+            RouterId = "198.51.100.1",
             HoldTime = 9,
             KeepAlive = 3,
             OpenTimeoutSeconds = 30, // deliberately longer than HoldTime: it must not be what saves us
@@ -336,7 +336,7 @@ public class BgpSessionHoldTimerTests
         var bgpConfig = new BgpConfig
         {
             Asn = 65001,
-            RouterId = "127.0.0.1",
+            RouterId = "198.51.100.1",
             HoldTime = 0,
             KeepAlive = 0,
             OpenTimeoutSeconds = 30,
@@ -393,7 +393,7 @@ public class BgpSessionHoldTimerTests
         var time = new FakeTimeProvider();
         var conn = new FakeBgpConnection();
         // OpenTimeoutSeconds=5 — small but realistic. FakeTimeProvider advances instantly.
-        var bgpConfig = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1", HoldTime = 9, KeepAlive = 3, OpenTimeoutSeconds = 5 };
+        var bgpConfig = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1", HoldTime = 9, KeepAlive = 3, OpenTimeoutSeconds = 5 };
         using var session = new BgpSession(
             conn,
             new PeerConfig { Address = "127.0.0.1" },
@@ -445,7 +445,7 @@ public class BgpSessionHoldTimerTests
     {
         var time = new FakeTimeProvider();
         var conn = new FakeBgpConnection();
-        var bgpConfig = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1", HoldTime = 9, KeepAlive = 3, OpenTimeoutSeconds = 5 };
+        var bgpConfig = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1", HoldTime = 9, KeepAlive = 3, OpenTimeoutSeconds = 5 };
         var logger = new CapturingLogger<BgpSession>();
         using var session = new BgpSession(
             conn,
@@ -497,7 +497,7 @@ public class BgpSessionHoldTimerTests
     {
         var time = new FakeTimeProvider();
         var conn = new FakeBgpConnection();
-        var bgpConfig = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1", HoldTime = 9, KeepAlive = 3 };
+        var bgpConfig = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1", HoldTime = 9, KeepAlive = 3 };
         var logger = new CapturingLogger<BgpSession>();
         using var session = new BgpSession(
             conn,
@@ -551,7 +551,7 @@ public class BgpSessionHoldTimerTests
     {
         var time = new FakeTimeProvider();
         var conn = new FakeBgpConnection();
-        var bgpConfig = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1", HoldTime = 9, KeepAlive = 3 };
+        var bgpConfig = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1", HoldTime = 9, KeepAlive = 3 };
         var logger = new CapturingLogger<BgpSession>();
         using var session = new BgpSession(
             conn,
@@ -611,7 +611,7 @@ public class BgpSessionHoldTimerTests
     {
         var time = new FakeTimeProvider();
         var conn = new FakeBgpConnection();
-        var bgpConfig = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1", HoldTime = 0, KeepAlive = 0 };
+        var bgpConfig = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1", HoldTime = 0, KeepAlive = 0 };
         var logger = new CapturingLogger<BgpSession>();
         using var session = new BgpSession(
             conn,
@@ -655,7 +655,7 @@ public class BgpSessionHoldTimerTests
     {
         var time = new FakeTimeProvider();
         var conn = new FakeBgpConnection();
-        var bgpConfig = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1", HoldTime = 9, KeepAlive = 3 };
+        var bgpConfig = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1", HoldTime = 9, KeepAlive = 3 };
         using var session = new BgpSession(
             conn,
             new PeerConfig { Address = "127.0.0.1" },
@@ -719,7 +719,7 @@ public class BgpSessionHoldTimerTests
     {
         var time = new FakeTimeProvider();
         var conn = new FakeBgpConnection();
-        var bgpConfig = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1", HoldTime = 9, KeepAlive = 3 };
+        var bgpConfig = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1", HoldTime = 9, KeepAlive = 3 };
         var table = new RouteTable();
         table.AddOrUpdate(new Route { Prefix = 0x0A000000, PrefixLength = 8, NextHop = 0x01020304 });
         using var session = new BgpSession(

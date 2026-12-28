@@ -119,7 +119,7 @@ public class SendTimeoutTests
         // SocketBgpConnection tests above.
         var connection = new FailableConnection();
         var routeTable = new RouteTable();
-        var bgpConfig = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1", HoldTime = 0, KeepAlive = 0 };
+        var bgpConfig = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1", HoldTime = 0, KeepAlive = 0 };
         using var session = new BgpSession(
             connection,
             new PeerConfig { Address = "127.0.0.1" },

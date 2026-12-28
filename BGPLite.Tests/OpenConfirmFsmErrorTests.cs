@@ -25,7 +25,7 @@ public sealed class OpenConfirmFsmErrorTests
     {
         var (server, client) = ConnectedPair();
         using var clientSock = client;
-        var bgpConfig = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1", HoldTime = 0, KeepAlive = 0 };
+        var bgpConfig = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1", HoldTime = 0, KeepAlive = 0 };
         using var session = new BgpSession(
             new SocketBgpConnection(server),
             new PeerConfig { Address = "127.0.0.1" },
@@ -80,7 +80,7 @@ public sealed class OpenConfirmFsmErrorTests
         using var session = new BgpSession(
             new SocketBgpConnection(server),
             new PeerConfig { Address = "127.0.0.1" },
-            new BgpConfig { Asn = 65001, RouterId = "127.0.0.1", HoldTime = 0, KeepAlive = 0 },
+            new BgpConfig { Asn = 65001, RouterId = "198.51.100.1", HoldTime = 0, KeepAlive = 0 },
             new RouteTable(),
             AllowAllFilter.Instance,
             new BgpMetrics(),
@@ -110,7 +110,7 @@ public sealed class OpenConfirmFsmErrorTests
         using var session = new BgpSession(
             new SocketBgpConnection(server),
             new PeerConfig { Address = "127.0.0.1" },
-            new BgpConfig { Asn = 65001, RouterId = "127.0.0.1", HoldTime = 0, KeepAlive = 0 },
+            new BgpConfig { Asn = 65001, RouterId = "198.51.100.1", HoldTime = 0, KeepAlive = 0 },
             new RouteTable(),
             AllowAllFilter.Instance,
             new BgpMetrics(),

@@ -36,7 +36,7 @@ public class BgpSessionShutdownTests
     private static BgpSession NewSession(Socket server) => new(
         new SocketBgpConnection(server),
         new PeerConfig { Address = "127.0.0.1" },
-        new BgpConfig { Asn = 65001, RouterId = "127.0.0.1" },
+        new BgpConfig { Asn = 65001, RouterId = "198.51.100.1" },
         new RouteTable(),
         AllowAllFilter.Instance,
         new BgpMetrics(),
@@ -79,7 +79,7 @@ public class BgpSessionShutdownTests
     {
         var (server, client) = ConnectedPair();
         using var clientSock = client;
-        var config = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1", HoldTime = 0, KeepAlive = 0 };
+        var config = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1", HoldTime = 0, KeepAlive = 0 };
         using var session = NewSession(server);
 
         var run = await EstablishSessionAsync(session, client, config);
@@ -129,7 +129,7 @@ public class BgpSessionShutdownTests
         using var session = new BgpSession(
             conn,
             new PeerConfig { Address = "127.0.0.1" },
-            new BgpConfig { Asn = 65001, RouterId = "127.0.0.1", HoldTime = 0, KeepAlive = 0 },
+            new BgpConfig { Asn = 65001, RouterId = "198.51.100.1", HoldTime = 0, KeepAlive = 0 },
             new RouteTable(),
             AllowAllFilter.Instance,
             metrics,
@@ -199,7 +199,7 @@ public class BgpSessionShutdownTests
     {
         var (server, client) = ConnectedPair();
         using var clientSock = client;
-        var bgpConfig = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1", HoldTime = 0, KeepAlive = 0 };
+        var bgpConfig = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1", HoldTime = 0, KeepAlive = 0 };
         using var session = new BgpSession(
             new SocketBgpConnection(server),
             new PeerConfig { Address = "127.0.0.1" },
@@ -242,7 +242,7 @@ public class BgpSessionShutdownTests
             new PeerConfig { Address = "127.0.0.1" },
             // HoldTime/KeepAlive: minimum allowed by RFC 4271 (≥3 for HoldTime). keepalive=1s,
             // hold=3s — checks expiry every 1s; expect NOTIFICATION within ~4s.
-            new BgpConfig { Asn = 65001, RouterId = "127.0.0.1", HoldTime = 3, KeepAlive = 1 },
+            new BgpConfig { Asn = 65001, RouterId = "198.51.100.1", HoldTime = 3, KeepAlive = 1 },
             new RouteTable(),
             AllowAllFilter.Instance,
             new BgpMetrics(),
@@ -417,7 +417,7 @@ public class BgpSessionShutdownTests
     {
         var (server, client) = ConnectedPair();
         using var clientSock = client;
-        var bgpConfig = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1", HoldTime = 0, KeepAlive = 0 };
+        var bgpConfig = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1", HoldTime = 0, KeepAlive = 0 };
         using var session = new BgpSession(
             new SocketBgpConnection(server),
             new PeerConfig { Address = "127.0.0.1" },
@@ -462,7 +462,7 @@ public class BgpSessionShutdownTests
     {
         var (server, client) = ConnectedPair();
         using var clientSock = client;
-        var bgpConfig = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1", HoldTime = 0, KeepAlive = 0 };
+        var bgpConfig = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1", HoldTime = 0, KeepAlive = 0 };
         var metrics = new BgpMetrics();
         using var session = new BgpSession(
             new SocketBgpConnection(server),
@@ -511,7 +511,7 @@ public class BgpSessionShutdownTests
     {
         var (server, client) = ConnectedPair();
         using var clientSock = client;
-        var bgpConfig = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1", HoldTime = 0, KeepAlive = 0 };
+        var bgpConfig = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1", HoldTime = 0, KeepAlive = 0 };
         using var session = new BgpSession(
             new SocketBgpConnection(server),
             new PeerConfig { Address = "127.0.0.1" },
@@ -550,7 +550,7 @@ public class BgpSessionShutdownTests
     {
         var (server, client) = ConnectedPair();
         using var clientSock = client;
-        var bgpConfig = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1", HoldTime = 0, KeepAlive = 0 };
+        var bgpConfig = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1", HoldTime = 0, KeepAlive = 0 };
         using var session = new BgpSession(
             new SocketBgpConnection(server),
             new PeerConfig { Address = "127.0.0.1" },
@@ -627,7 +627,7 @@ public class BgpSessionShutdownTests
     {
         var (server, client) = ConnectedPair();
         using var clientSock = client;
-        var bgpConfig = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1", HoldTime = 0, KeepAlive = 0 };
+        var bgpConfig = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1", HoldTime = 0, KeepAlive = 0 };
         using var session = new BgpSession(
             new SocketBgpConnection(server),
             new PeerConfig { Address = "127.0.0.1" },
@@ -670,7 +670,7 @@ public class BgpSessionShutdownTests
         var bgpConfig = new BgpConfig
         {
             Asn = 65001,
-            RouterId = "127.0.0.1",
+            RouterId = "198.51.100.1",
             HoldTime = 0,
             KeepAlive = 0,
             OpenTimeoutSeconds = 1
@@ -713,7 +713,7 @@ public class BgpSessionShutdownTests
         var bgpConfig = new BgpConfig
         {
             Asn = 65001,
-            RouterId = "127.0.0.1",
+            RouterId = "198.51.100.1",
             HoldTime = 0,
             KeepAlive = 0,
             OpenTimeoutSeconds = 10
@@ -766,7 +766,7 @@ public class BgpSessionShutdownTests
     {
         var (server, client) = ConnectedPair();
         using var clientSock = client;
-        var bgpConfig = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1", HoldTime = 0, KeepAlive = 0 };
+        var bgpConfig = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1", HoldTime = 0, KeepAlive = 0 };
         using var session = new BgpSession(
             new SocketBgpConnection(server), new PeerConfig { Address = "127.0.0.1" }, bgpConfig,
             new RouteTable(), AllowAllFilter.Instance, new BgpMetrics(), new NopLogger<BgpSession>());
@@ -794,7 +794,7 @@ public class BgpSessionShutdownTests
     {
         var (server, client) = ConnectedPair();
         using var clientSock = client;
-        var bgpConfig = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1", HoldTime = 0, KeepAlive = 0 };
+        var bgpConfig = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1", HoldTime = 0, KeepAlive = 0 };
         using var session = new BgpSession(
             new SocketBgpConnection(server), new PeerConfig { Address = "127.0.0.1" }, bgpConfig,
             new RouteTable(), AllowAllFilter.Instance, new BgpMetrics(), new NopLogger<BgpSession>());
@@ -836,7 +836,7 @@ public class BgpSessionShutdownTests
         var session = new BgpSession(
             conn,
             new PeerConfig { Address = "127.0.0.1" },
-            new BgpConfig { Asn = 65001, RouterId = "127.0.0.1", HoldTime = 30, KeepAlive = 10 },
+            new BgpConfig { Asn = 65001, RouterId = "198.51.100.1", HoldTime = 30, KeepAlive = 10 },
             new RouteTable(),
             AllowAllFilter.Instance,
             new BgpMetrics(),

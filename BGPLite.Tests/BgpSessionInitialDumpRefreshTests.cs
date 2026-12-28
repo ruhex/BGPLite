@@ -87,7 +87,7 @@ public class BgpSessionInitialDumpRefreshTests
         var session = new BgpSession(
             conn,
             new PeerConfig { Address = "127.0.0.1" },
-            new BgpConfig { Asn = 65001, RouterId = "127.0.0.1", HoldTime = 0, KeepAlive = 0 },
+            new BgpConfig { Asn = 65001, RouterId = "198.51.100.1", HoldTime = 0, KeepAlive = 0 },
             new RouteTable(),
             AllowAllFilter.Instance,
             new BgpMetrics(),

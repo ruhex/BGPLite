@@ -19,7 +19,7 @@ public class BgpSessionOpenCapabilityTests
     public async Task SentOpen_DoesNotAdvertise_GracefulRestart()
     {
         var conn = new ScriptedConnection();
-        var config = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1", HoldTime = 0, KeepAlive = 0 };
+        var config = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1", HoldTime = 0, KeepAlive = 0 };
         // The default configuration is the exact one that used to advertise the capability.
         Assert.True(config.GracefulRestart);
 
@@ -78,7 +78,7 @@ public class BgpSessionOpenCapabilityTests
     public async Task SentOpen_Advertises_MpIpv4Unicast_Unconditionally()
     {
         var conn = new ScriptedConnection();
-        var config = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1", HoldTime = 0, KeepAlive = 0 };
+        var config = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1", HoldTime = 0, KeepAlive = 0 };
 
         var session = new BgpSession(
             conn,

@@ -440,7 +440,7 @@ public class BgpSessionRouteOwnershipTests
         Func<string, uint, CancellationToken, Task>? onPeerIdentified = null, bool fourByteAsn = true)
     {
         var conn = new ScriptedConnection();
-        var config = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1", HoldTime = 0, KeepAlive = 0 };
+        var config = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1", HoldTime = 0, KeepAlive = 0 };
         var session = new BgpSession(
             conn,
             new PeerConfig { Address = "127.0.0.1" },
@@ -659,7 +659,7 @@ public class BgpSessionRouteOwnershipTests
     private static async Task<(BgpSession Session, Task Run, ScriptedConnection Conn)> EstablishCappedAsync(RouteTable routeTable, int cap, uint routerId)
     {
         var conn = new ScriptedConnection();
-        var config = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1", HoldTime = 0, KeepAlive = 0, MaxPrefixesPerPeer = cap };
+        var config = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1", HoldTime = 0, KeepAlive = 0, MaxPrefixesPerPeer = cap };
         var session = new BgpSession(
             conn, new PeerConfig { Address = "127.0.0.1" }, config, routeTable,
             AllowAllFilter.Instance, new BgpMetrics(), NullLogger<BgpSession>.Instance);
@@ -791,7 +791,7 @@ public class BgpSessionRouteOwnershipTests
     {
         var routeTable = new RouteTable();
         var conn = new ScriptedConnection();
-        var config = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1", HoldTime = 0, KeepAlive = 0, MaxPrefixesPerPeer = cap };
+        var config = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1", HoldTime = 0, KeepAlive = 0, MaxPrefixesPerPeer = cap };
         var session = new BgpSession(
             conn, new PeerConfig { Address = "127.0.0.1" }, config, routeTable,
             AllowAllFilter.Instance, new BgpMetrics(), NullLogger<BgpSession>.Instance);
@@ -847,7 +847,7 @@ public class BgpSessionRouteOwnershipTests
     {
         var routeTable = new RouteTable();
         var conn = new ScriptedConnection();
-        var config = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1", HoldTime = 30, KeepAlive = 10, MaxPrefixesPerPeer = 2 };
+        var config = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1", HoldTime = 30, KeepAlive = 10, MaxPrefixesPerPeer = 2 };
         var session = new BgpSession(
             conn, new PeerConfig { Address = "127.0.0.1" }, config, routeTable,
             AllowAllFilter.Instance, new BgpMetrics(), NullLogger<BgpSession>.Instance);
@@ -906,7 +906,7 @@ public class BgpSessionRouteOwnershipTests
     {
         var routeTable = new RouteTable();
         var conn = new ScriptedConnection();
-        var config = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1", HoldTime = 0, KeepAlive = 0, MaxPrefixesPerPeer = globalCap };
+        var config = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1", HoldTime = 0, KeepAlive = 0, MaxPrefixesPerPeer = globalCap };
         var store = new RecordingPeerStore { MaxPrefixOverride = overrideCap };
         var session = new BgpSession(
             conn, new PeerConfig { Address = "127.0.0.1" }, config, routeTable,

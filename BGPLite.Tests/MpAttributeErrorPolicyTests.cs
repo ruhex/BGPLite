@@ -497,7 +497,7 @@ public class MpAttributeErrorPolicyTests
         RouteTable routeTable, uint routerId = 0x0A000002, int? maxPrefixes = null)
     {
         var conn = new ScriptedConnection();
-        var config = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1", HoldTime = 0, KeepAlive = 0, MaxPrefixesPerPeer = maxPrefixes ?? 0 };
+        var config = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1", HoldTime = 0, KeepAlive = 0, MaxPrefixesPerPeer = maxPrefixes ?? 0 };
         var session = new BgpSession(
             conn,
             new PeerConfig { Address = "127.0.0.1" },

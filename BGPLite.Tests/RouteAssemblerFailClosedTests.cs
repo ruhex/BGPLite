@@ -82,7 +82,7 @@ public sealed class RouteAssemblerFailClosedTests
 
         return new AppConfig
         {
-            Bgp = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1" },
+            Bgp = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1" },
             DefaultPrefixSource = "ru",
             PrefixSources = sources,
             RipeStat = new RipeStatConfig

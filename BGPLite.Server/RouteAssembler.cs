@@ -330,7 +330,7 @@ public sealed class RouteAssembler : IRouteAssembler
             {
                 _logger.LogInformation("Cancelled build for unknown peer {Ip} — not auto-registering", peerLabel);
                 return new RouteAssemblyResult(
-                    await FilterAndReturnAsync(routes, filterPeerConfig, peer.Communities, ct), complete, UsedDefaultSource: true);
+                    await FilterAndReturnAsync(routes, filterPeerConfig, null, ct), complete, UsedDefaultSource: true);
             }
 
             _logger.LogInformation("Unknown peer {Ip}, auto-registering with RU defaults", peerLabel);

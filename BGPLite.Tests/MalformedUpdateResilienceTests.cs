@@ -152,7 +152,7 @@ public class MalformedUpdateResilienceTests
         // malformed-body UPDATE and leave the session up.
         var (server, client) = ConnectedPair();
         using var clientSock = client;
-        var bgpConfig = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1", HoldTime = 0, KeepAlive = 0 };
+        var bgpConfig = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1", HoldTime = 0, KeepAlive = 0 };
         var metrics = new BgpMetrics();
         using var session = new BgpSession(
             new SocketBgpConnection(server),
@@ -193,7 +193,7 @@ public class MalformedUpdateResilienceTests
         // the UPDATE treatment (D17): the session stayed up with a warning and no NOTIFICATION.
         var (server, client) = ConnectedPair();
         using var clientSock = client;
-        var bgpConfig = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1", HoldTime = 0, KeepAlive = 0 };
+        var bgpConfig = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1", HoldTime = 0, KeepAlive = 0 };
         var metrics = new BgpMetrics();
         using var session = new BgpSession(
             new SocketBgpConnection(server),
@@ -231,7 +231,7 @@ public class MalformedUpdateResilienceTests
         // the same FSM-error teardown; only the parse-failure path changed.
         var (server, client) = ConnectedPair();
         using var clientSock = client;
-        var bgpConfig = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1", HoldTime = 0, KeepAlive = 0 };
+        var bgpConfig = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1", HoldTime = 0, KeepAlive = 0 };
         var metrics = new BgpMetrics();
         using var session = new BgpSession(
             new SocketBgpConnection(server),
@@ -274,7 +274,7 @@ public class MalformedUpdateResilienceTests
         // other one.
         var (server, client) = ConnectedPair();
         using var clientSock = client;
-        var bgpConfig = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1", HoldTime = 0, KeepAlive = 0 };
+        var bgpConfig = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1", HoldTime = 0, KeepAlive = 0 };
         var metrics = new BgpMetrics();
         var routeTable = new RouteTable();
         using var session = new BgpSession(
@@ -325,7 +325,7 @@ public class MalformedUpdateResilienceTests
         // the PREVIOUS announcement.
         var (server, client) = ConnectedPair();
         using var clientSock = client;
-        var bgpConfig = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1", HoldTime = 0, KeepAlive = 0 };
+        var bgpConfig = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1", HoldTime = 0, KeepAlive = 0 };
         var metrics = new BgpMetrics();
         var routeTable = new RouteTable();
         using var session = new BgpSession(
@@ -385,7 +385,7 @@ public class MalformedUpdateResilienceTests
         // NOTIFICATION. Previously the attribute was silently ignored and the route installed.
         var (server, client) = ConnectedPair();
         using var clientSock = client;
-        var bgpConfig = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1", HoldTime = 0, KeepAlive = 0 };
+        var bgpConfig = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1", HoldTime = 0, KeepAlive = 0 };
         var metrics = new BgpMetrics();
         var routeTable = new RouteTable();
         using var session = new BgpSession(
@@ -530,7 +530,7 @@ public class MalformedUpdateResilienceTests
         // and continues; no NOTIFICATION is emitted.
         var (server, client) = ConnectedPair();
         using var clientSock = client;
-        var bgpConfig = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1", HoldTime = 0, KeepAlive = 0 };
+        var bgpConfig = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1", HoldTime = 0, KeepAlive = 0 };
         var metrics = new BgpMetrics();
         using var session = new BgpSession(
             new SocketBgpConnection(server),
@@ -586,7 +586,7 @@ public class MalformedUpdateResilienceTests
     {
         var (server, client) = ConnectedPair();
         using var clientSock = client;
-        var bgpConfig = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1", HoldTime = holdTime, KeepAlive = Math.Max(1, holdTime / 3) };
+        var bgpConfig = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1", HoldTime = holdTime, KeepAlive = Math.Max(1, holdTime / 3) };
         using var session = new BgpSession(
             new SocketBgpConnection(server),
             new PeerConfig { Address = "127.0.0.1" },

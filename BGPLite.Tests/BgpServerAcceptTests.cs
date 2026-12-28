@@ -164,7 +164,7 @@ public class BgpServerAcceptTests
     public async Task AcceptWindow_ThrowBeforeOwnershipTransfer_DisposesTheAcceptedSocket()
     {
         var server = new BgpServer(
-            new AppConfig { Bgp = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1" } },
+            new AppConfig { Bgp = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1" } },
             new RouteTable(),
             AllowAllFilter.Instance,
             new BgpMetrics(),
@@ -236,7 +236,7 @@ public class BgpServerAcceptTests
     public async Task AcceptWindow_PerConnectionFailure_DoesNotBackoffOrBlockNextAccept()
     {
         var server = new BgpServer(
-            new AppConfig { Bgp = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1" } },
+            new AppConfig { Bgp = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1" } },
             new RouteTable(), AllowAllFilter.Instance, new BgpMetrics(),
             new NeverReachedSessionFactory(), NullLogger<BgpServer>.Instance);
         var firstAccepted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -284,7 +284,7 @@ public class BgpServerAcceptTests
     public async Task RstConnections_DoNotStopListener_OrBlockHealthyAccept()
     {
         var server = new BgpServer(
-            new AppConfig { Bgp = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1" } },
+            new AppConfig { Bgp = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1" } },
             new RouteTable(), AllowAllFilter.Instance, new BgpMetrics(),
             new NeverReachedSessionFactory(), NullLogger<BgpServer>.Instance);
         var healthyAccepted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -325,7 +325,7 @@ public class BgpServerAcceptTests
     {
         if (!OperatingSystem.IsMacOS()) return;
         using var server = new BgpServer(
-            new AppConfig { Bgp = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1" } },
+            new AppConfig { Bgp = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1" } },
             new RouteTable(), AllowAllFilter.Instance, new BgpMetrics(),
             new NeverReachedSessionFactory(), NullLogger<BgpServer>.Instance);
         server.ListenPort = FreeTcpPort();

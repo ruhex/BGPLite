@@ -126,7 +126,7 @@ public class TcpMd5Tests
     public void SetPeerMd5Key_FailsLoud_WhenPlatformCannotArmTheKey()
     {
         var server = new BgpServer(
-            new AppConfig { Bgp = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1" } },
+            new AppConfig { Bgp = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1" } },
             new RouteTable(),
             AllowAllFilter.Instance,
             new BgpMetrics(),
@@ -368,7 +368,7 @@ public class TcpMd5Tests
     private static BgpServer NewServer()
     {
         var server = new BgpServer(
-            new AppConfig { Bgp = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1" } },
+            new AppConfig { Bgp = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1" } },
             new RouteTable(), AllowAllFilter.Instance, new BgpMetrics(),
             new NoopSessionFactory(), NullLogger<BgpServer>.Instance);
         server.ListenPort = 0;

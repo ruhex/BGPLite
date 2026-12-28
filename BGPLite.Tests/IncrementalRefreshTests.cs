@@ -28,7 +28,7 @@ public sealed class IncrementalRefreshTests
         var session = new BgpSession(
             conn,
             new PeerConfig { Address = "127.0.0.1" },
-            new BgpConfig { Asn = 65001, RouterId = "127.0.0.1", HoldTime = 0, KeepAlive = 0 },
+            new BgpConfig { Asn = 65001, RouterId = "198.51.100.1", HoldTime = 0, KeepAlive = 0 },
             routeTable,
             AllowAllFilter.Instance,
             new BgpMetrics(),
@@ -242,7 +242,7 @@ public sealed class IncrementalRefreshTests
 
         var config = new AppConfig
         {
-            Bgp = new BgpConfig { Asn = 65001, RouterId = "127.0.0.1", KeepAlive = 60, HoldTime = 180 },
+            Bgp = new BgpConfig { Asn = 65001, RouterId = "198.51.100.1", KeepAlive = 60, HoldTime = 180 },
             PrefixSources =
             [
                 new PrefixSourceConfig { Kind = "http", Name = "with-lm", Url = "https://example.com/a.txt" },

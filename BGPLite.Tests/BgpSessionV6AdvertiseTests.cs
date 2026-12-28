@@ -22,7 +22,7 @@ public class BgpSessionV6AdvertiseTests
     private static BgpConfig Config(bool withV6NextHop = true) => new()
     {
         Asn = 65001,
-        RouterId = "127.0.0.1",
+        RouterId = "198.51.100.1",
         HoldTime = 0,
         KeepAlive = 0,
         NextHopIpv6 = withV6NextHop ? "2001:db8::1" : null
