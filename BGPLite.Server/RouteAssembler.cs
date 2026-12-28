@@ -93,7 +93,7 @@ public sealed class RouteAssembler : IRouteAssembler
                 }
 
                 return new RouteAssemblyResult(
-                    await FilterAndReturnAsync(routes, filterPeerConfig, ct), complete, UsedDefaultSource: true);
+                    await FilterAndReturnAsync(routes, filterPeerConfig, peer.Communities, ct), complete, UsedDefaultSource: true);
             }
 
             _logger.LogInformation("Peer {Peer} subscriptions: [{Subs}]", peerLabel,
@@ -318,7 +318,7 @@ public sealed class RouteAssembler : IRouteAssembler
             }
 
             return new RouteAssemblyResult(
-                await FilterAndReturnAsync(routes, filterPeerConfig, ct), complete && fetchFailures == 0, usedDefaultSource);
+                await FilterAndReturnAsync(routes, filterPeerConfig, peer.Communities, ct), complete && fetchFailures == 0, usedDefaultSource);
         }
         else
         {
@@ -330,7 +330,7 @@ public sealed class RouteAssembler : IRouteAssembler
             {
                 _logger.LogInformation("Cancelled build for unknown peer {Ip} — not auto-registering", peerLabel);
                 return new RouteAssemblyResult(
-                    await FilterAndReturnAsync(routes, filterPeerConfig, ct), complete, UsedDefaultSource: true);
+                    await FilterAndReturnAsync(routes, filterPeerConfig, peer.Communities, ct), complete, UsedDefaultSource: true);
             }
 
             _logger.LogInformation("Unknown peer {Ip}, auto-registering with RU defaults", peerLabel);
@@ -357,12 +357,16 @@ public sealed class RouteAssembler : IRouteAssembler
     }
 
     /// <summary>Applies the per-peer outgoing community filter and returns the filtered list.</summary>
-    private async Task<List<Route>> FilterAndReturnAsync(List<Route> routes, PeerConfig filterPeerConfig, CancellationToken ct)
+    private async Task<List<Route>> FilterAndReturnAsync(
+        List<Route> routes, PeerConfig filterPeerConfig, IReadOnlySet<uint>? preloadedAllowSet, CancellationToken ct)
     {
-        // Resolve the community allow-set ONCE for the whole send — not once per route.
-        var allowSet = await _routeFilter.ResolveOutgoingAllowSetAsync(filterPeerConfig, ct);
+        // Reuse communities already loaded in PeerRoutingView when available, avoiding an extra DB roundtrip.
+        var allowSet = preloadedAllowSet ?? await _routeFilter.ResolveOutgoingAllowSetAsync(filterPeerConfig, ct);
         return routes.Where(r => _routeFilter.AcceptOutgoing(r, filterPeerConfig, allowSet)).ToList();
     }
+
+    private Task<List<Route>> FilterAndReturnAsync(List<Route> routes, PeerConfig filterPeerConfig, CancellationToken ct) =>
+        FilterAndReturnAsync(routes, filterPeerConfig, preloadedAllowSet: null, ct);
 
     /// <summary>
     /// Suppress more-specifics: any SOURCE route covered by a configured custom prefix is dropped
@@ -379,16 +383,10 @@ public sealed class RouteAssembler : IRouteAssembler
         if (customRanges.Count == 0)
             return routes; // nothing to suppress — skip the pass entirely
 
-        static UInt128 Mask(byte length) => length == 0 ? 0u : (UInt128)(0xFFFFFFFFu << (32 - length));
+        static uint Mask(byte length) => length == 0 ? 0u : 0xFFFFFFFFu << (32 - length);
 
-        // Precompute the coverage index ONCE (exact-match set + length → custom networks) instead
-        // of a mask+compare scan of the custom list per route — O(routes + customs) instead of
-        // O(routes × customs) (11k routes × 1k customs ≈ 11M compares per peer per refresh,
-        // multiplied by fleet size on a RefreshAllEstablished). The per-length network sets are
-        // HASH sets (per-route Contains is O(1)), and the mask is stored once per length
-        // (identical for every network of that length).
         var exact = new HashSet<(uint Network, byte Length)>(customRanges);
-        var networksByLength = new Dictionary<byte, (UInt128 Mask, HashSet<UInt128> Networks)>(customRanges.Count);
+        var networksByLength = new Dictionary<byte, (uint Mask, HashSet<uint> Networks)>(customRanges.Count);
         foreach (var cr in customRanges)
         {
             if (!networksByLength.TryGetValue(cr.Length, out var entry))
@@ -469,18 +467,8 @@ public sealed class RouteAssembler : IRouteAssembler
         }
     }
 
-    /// <summary>Replaces control characters and bounds operator-controlled text before structured logging.</summary>
-    private static string SanitizeForLog(string? value)
-    {
-        if (string.IsNullOrEmpty(value)) return string.Empty;
-        var sanitized = new System.Text.StringBuilder(value.Length);
-        foreach (var ch in value)
-        {
-            sanitized.Append(char.IsControl(ch) ? ' ' : ch);
-            if (sanitized.Length >= 200) { sanitized.Append('…'); break; }
-        }
-        return sanitized.ToString();
-    }
+    private static string SanitizeForLog(string? value) =>
+        LogSanitizer.SanitizeForLog(value);
 
     /// <summary>
     /// Partitions routes into groups that share an identical (regular + large) community set,

@@ -237,11 +237,6 @@ internal sealed class LoggerBgpSessionDiagnostics : IBgpSessionDiagnostics
         _logger.LogInformation("SessionClosed with {Peer}", _peer);
     }
 
-    private static string RenderV6Address(UInt128 address)
-    {
-        var bytes = new byte[16];
-        for (var i = 0; i < bytes.Length; i++)
-            bytes[i] = (byte)(address >> (120 - i * 8));
-        return new IPAddress(bytes).ToString();
-    }
+    private static string RenderV6Address(UInt128 address) =>
+        BgpConstants.FromUInt128(address, isIpv4: false).ToString();
 }

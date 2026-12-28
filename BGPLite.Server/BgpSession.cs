@@ -19,7 +19,7 @@ namespace BGPLite.Server;
 /// framing, FSM transitions, timers, RFC 7606 error dispatch, and teardown latching to
 /// <see cref="BgpProtocolSession"/>.
 /// </summary>
-public sealed class BgpSession : IBgpSessionHandler, IDisposable
+public sealed class BgpSession : IBgpSessionHandler, IRouteOwner, IDisposable
 {
     private readonly BgpProtocolSession _protocol;
     private readonly PeerConfig _peerConfig;
@@ -33,9 +33,13 @@ public sealed class BgpSession : IBgpSessionHandler, IDisposable
     private readonly IPeerStore? _peerStore;
     private readonly IPrefixAggregator _prefixAggregator;
     private readonly IRouteAssembler _routeAssembler;
+    private readonly TimeProvider _timeProvider;
+    private readonly UInt128? _nextHopIpv6;
 
     private readonly SemaphoreSlim _advertisedPrefixesLock = new(1, 1);
     private readonly ConcurrentDictionary<IpPrefix, byte> _installedPrefixes = new();
+    private int _installedCount;
+    private PeerConfig? _cachedFilterPeerConfig;
 
     private int _effectiveMaxPrefix;
     private bool _maxPrefixesWarned;
@@ -115,6 +119,10 @@ public sealed class BgpSession : IBgpSessionHandler, IDisposable
         _peerStore = peerStore;
         _prefixAggregator = prefixAggregator ?? new ExactUnionPrefixAggregator();
         _routeAssembler = routeAssembler ?? new SharedTableRouteAssembler(_routeTable, _routeFilter, logger);
+        _timeProvider = timeProvider ?? TimeProvider.System;
+        _nextHopIpv6 = BgpConfig.IsGlobalUnicastV6(bgpConfig.NextHopIpv6) && IPAddress.TryParse(bgpConfig.NextHopIpv6, out var v6)
+            ? BgpConstants.ToUInt128(v6)
+            : null;
 
         var options = new BgpSessionOptions
         {
@@ -130,11 +138,10 @@ public sealed class BgpSession : IBgpSessionHandler, IDisposable
             ValidationOptions = RouteServerErrorPolicy.ValidationOptions,
             ErrorPolicy = RouteServerErrorPolicy.Instance,
             Diagnostics = new LoggerBgpSessionDiagnostics(_peer, metrics, logger),
-            TimeProvider = timeProvider ?? TimeProvider.System,
+            TimeProvider = _timeProvider,
         };
 
         _protocol = new BgpProtocolSession(connection, options, handler: this);
-        _routeTable.EntryOwnershipLost += OnEntryOwnershipLost;
     }
 
     /// <summary>Runs the passive session lifecycle and guarantees ownership cleanup and the selected teardown policy.</summary>
@@ -268,7 +275,6 @@ public sealed class BgpSession : IBgpSessionHandler, IDisposable
         if (Interlocked.Exchange(ref _disposed, 1) == 1)
             return;
 
-        _routeTable.EntryOwnershipLost -= OnEntryOwnershipLost;
         _protocol.Dispose();
         _advertisedPrefixesLock.Dispose();
     }
@@ -381,8 +387,8 @@ public sealed class BgpSession : IBgpSessionHandler, IDisposable
         {
             var flushed = _routeTable.RemoveAllOwnedBy(this, isIpv4: false);
             foreach (var key in _installedPrefixes.Keys)
-                if (!key.IsIpv4)
-                    _installedPrefixes.TryRemove(key, out _);
+                if (!key.IsIpv4 && _installedPrefixes.TryRemove(key, out _))
+                    Interlocked.Decrement(ref _installedCount);
 
             if (flushed > 0)
             {
@@ -410,7 +416,19 @@ public sealed class BgpSession : IBgpSessionHandler, IDisposable
 
     Task IBgpSessionHandler.OnClosedAsync(BgpSessionContext context, BgpTeardownSummary summary)
     {
-        var flushed = _routeTable.RemoveAllOwnedBy(this);
+        // Fast O(owned) flush via _installedPrefixes — zero global RouteTable scan for receive-only
+        // peers (99% of route-server sessions).
+        var flushed = 0;
+        if (Volatile.Read(ref _installedCount) > 0 || !_installedPrefixes.IsEmpty)
+        {
+            foreach (var pair in _installedPrefixes)
+            {
+                if (_installedPrefixes.TryRemove(pair.Key, out _))
+                    Interlocked.Decrement(ref _installedCount);
+                if (_routeTable.RemoveOwnedBy(pair.Key.Address, pair.Key.Length, pair.Key.IsIpv4, owner: this))
+                    flushed++;
+            }
+        }
         if (flushed > 0)
         {
             _logger.LogInformation("Removed {Count} route(s) learned from {Peer} on session close", flushed, _peer);
@@ -460,21 +478,23 @@ public sealed class BgpSession : IBgpSessionHandler, IDisposable
         }
 
         var cap = Volatile.Read(ref _effectiveMaxPrefix);
-        if (cap > 0 && !_installedPrefixes.ContainsKey(nlri) && _installedPrefixes.Count >= cap)
+        if (cap > 0 && !_installedPrefixes.ContainsKey(nlri) && Volatile.Read(ref _installedCount) >= cap)
             return InboundUpdateAction.Reset(
                 BgpConstants.Error.Cease,
                 BgpConstants.SubError.CeaseMaxPrefixes,
                 $"Peer {_peer} exceeded the per-peer prefix limit ({cap}); session reset per RFC 4486");
 
-        _installedPrefixes.TryAdd(nlri, 0);
+        if (_installedPrefixes.TryAdd(nlri, 0))
+            Interlocked.Increment(ref _installedCount);
         _routeTable.AddOrUpdate(route, owner: this);
-        if (_routeTable.IsOwnedBy(nlri.Address, nlri.Length, nlri.IsIpv4, this))
-            _installedPrefixes.TryAdd(nlri, 0);
+        if (_routeTable.IsOwnedBy(nlri.Address, nlri.Length, nlri.IsIpv4, this) && _installedPrefixes.TryAdd(nlri, 0))
+            Interlocked.Increment(ref _installedCount);
 
-        if (cap > 0 && !_maxPrefixesWarned && _installedPrefixes.Count >= MaxPrefixWarningThreshold(cap))
+        var currentCount = Volatile.Read(ref _installedCount);
+        if (cap > 0 && !_maxPrefixesWarned && currentCount >= MaxPrefixWarningThreshold(cap))
         {
             _maxPrefixesWarned = true;
-            _logger.LogWarning("Peer {Peer} at {Count}/{Cap} of the per-peer prefix limit", _peer, _installedPrefixes.Count, cap);
+            _logger.LogWarning("Peer {Peer} at {Count}/{Cap} of the per-peer prefix limit", _peer, currentCount, cap);
         }
 
         if (isIpv4 && _logger.IsEnabled(LogLevel.Debug))
@@ -483,12 +503,12 @@ public sealed class BgpSession : IBgpSessionHandler, IDisposable
         return null;
     }
 
-    private void OnEntryOwnershipLost(object previousOwner, (UInt128 Prefix, byte Length, bool IsIpv4) key)
+    void IRouteOwner.OnOwnershipLost((UInt128 Prefix, byte Length, bool IsIpv4) key)
     {
-        if (!ReferenceEquals(previousOwner, this)
-            || _routeTable.IsOwnedBy(key.Prefix, key.Length, key.IsIpv4, this))
+        if (_routeTable.IsOwnedBy(key.Prefix, key.Length, key.IsIpv4, this))
             return;
-        _installedPrefixes.TryRemove(new IpPrefix(key.Prefix, key.Length, key.IsIpv4), out _);
+        if (_installedPrefixes.TryRemove(new IpPrefix(key.Prefix, key.Length, key.IsIpv4), out _))
+            Interlocked.Decrement(ref _installedCount);
     }
 
     /// <summary>75% of the per-peer prefix cap, overflow-safe.</summary>
@@ -504,7 +524,8 @@ public sealed class BgpSession : IBgpSessionHandler, IDisposable
             return;
         }
 
-        _installedPrefixes.TryRemove(prefix, out _);
+        if (_installedPrefixes.TryRemove(prefix, out _))
+            Interlocked.Decrement(ref _installedCount);
         if (_logger.IsEnabled(LogLevel.Debug))
             _logger.LogDebug("{Reason}: {Prefix}", reason, prefix);
     }
@@ -528,9 +549,20 @@ public sealed class BgpSession : IBgpSessionHandler, IDisposable
                 return;
             }
 
-            await SendAllRoutesAsync();
-            if (_bgpConfig.GracefulRestart && !ct.IsCancellationRequested)
-                await SendEndOfRibAsync();
+            try
+            {
+                await SendAllRoutesAsync();
+                if (_bgpConfig.GracefulRestart && !ct.IsCancellationRequested)
+                    await SendEndOfRibAsync();
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (IOException) { throw; }
+            catch (Exception ex)
+            {
+                // Recoverable build failure (e.g. transient SQLITE_BUSY during reconnect storm):
+                // log and keep the Established session alive, matching RefreshCycleAsync.
+                _logger.LogError(ex, "Initial route advertisement failed for {Peer} — session stays up", _peer);
+            }
         }
         finally
         {
@@ -666,10 +698,18 @@ public sealed class BgpSession : IBgpSessionHandler, IDisposable
         }
 
         using var bound = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        bound.CancelAfter(budget);
-        var lookup = RefreshPerPeerCapAsync(bound.Token, cancellationToken);
-        if (await Task.WhenAny(lookup, Task.Delay(budget, cancellationToken)) != lookup)
+        using var budgetTimer = new CancellationTokenSource(budget, _timeProvider);
+        using var lookupCts = CancellationTokenSource.CreateLinkedTokenSource(bound.Token, budgetTimer.Token);
+        var lookup = RefreshPerPeerCapAsync(lookupCts.Token, cancellationToken);
+        try
+        {
+            await lookup.WaitAsync(budget, _timeProvider);
+        }
+        catch (TimeoutException)
+        {
+            bound.Cancel();
             _ = ObserveAsync(lookup);
+        }
 
         static async Task ObserveAsync(Task task)
         {
@@ -699,10 +739,7 @@ public sealed class BgpSession : IBgpSessionHandler, IDisposable
         await SendRoutesAsync(nextHop, routes);
     }
 
-    private UInt128? NextHopIpv6 =>
-        BgpConfig.IsGlobalUnicastV6(_bgpConfig.NextHopIpv6) && IPAddress.TryParse(_bgpConfig.NextHopIpv6, out var v6)
-            ? BgpConstants.ToUInt128(v6)
-            : null;
+    private UInt128? NextHopIpv6 => _nextHopIpv6;
 
     private BgpOutboundRoute[] PrepareOutboundRoutes(List<Route> routes)
     {
@@ -786,6 +823,16 @@ public sealed class BgpSession : IBgpSessionHandler, IDisposable
             {
                 var comms = existing.Communities.Concat(route.Communities).Distinct().OrderBy(c => c).ToArray();
                 var large = existing.LargeCommunities.Concat(route.LargeCommunities).Distinct().ToArray();
+                if (large.Length > 1)
+                {
+                    Array.Sort(large, static (a, b) =>
+                    {
+                        var cmp = a.Global.CompareTo(b.Global);
+                        if (cmp != 0) return cmp;
+                        cmp = a.Local1.CompareTo(b.Local1);
+                        return cmp != 0 ? cmp : a.Local2.CompareTo(b.Local2);
+                    });
+                }
                 merged[key] = new Route
                 {
                     Prefix = existing.Prefix,
@@ -805,13 +852,23 @@ public sealed class BgpSession : IBgpSessionHandler, IDisposable
         return [.. merged.Values];
     }
 
-    private PeerConfig GetFilterPeerConfig() => new()
+    private PeerConfig GetFilterPeerConfig()
     {
-        Address = _peerConfig.Address,
-        RemoteAsn = RemoteAsn,
-        Description = _peerConfig.Description,
-        Port = _peerConfig.Port
-    };
+        var remoteAsn = RemoteAsn;
+        var cached = _cachedFilterPeerConfig;
+        if (cached is not null && cached.RemoteAsn == remoteAsn)
+            return cached;
+
+        cached = new PeerConfig
+        {
+            Address = _peerConfig.Address,
+            RemoteAsn = remoteAsn,
+            Description = _peerConfig.Description,
+            Port = _peerConfig.Port
+        };
+        _cachedFilterPeerConfig = cached;
+        return cached;
+    }
 
     #endregion
 }

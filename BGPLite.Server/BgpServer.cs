@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
+using System.Security.Cryptography;
 using BGPLite.Configuration;
 using BGPLite.Protocol;
 using BGPLite.Protocol.Transport;
@@ -26,6 +27,7 @@ public sealed class BgpServer : IHostedService, ISessionManager, IDisposable
     // arriving from the same source IP (different ephemeral source ports) must coexist as separate
     // entries; keying by IP only made them clobber each other.
     private readonly ConcurrentDictionary<SessionKey, BgpSession> _sessions = new();
+    private readonly ConcurrentDictionary<SessionKey, Task> _sessionTasks = new();
     private readonly CancellationTokenSource _cts = new();
     private readonly CancellationTokenSource _acceptSocketCts;
     // Per-source-IP accept throttle: bounds inbound-connect floods from a single IP. Disabled
@@ -200,13 +202,24 @@ public sealed class BgpServer : IHostedService, ISessionManager, IDisposable
 
         _cts.Cancel();
 
-        // Always dispose the sessions even if a Cease step was cancelled above — the socket close is
-        // the ultimate signal to the peer and releases FDs/timers/tasks so the process can exit.
+        // Drain running session tasks boundedly before disposing sessions so RunAsync finally blocks
+        // (OnClosedAsync, RemoveSessionIfOwner) do not race synchronous session disposal.
+        var runningTasks = _sessionTasks.Values.ToArray();
+        if (runningTasks.Length > 0)
+        {
+            try { await Task.WhenAll(runningTasks).WaitAsync(cancellationToken); }
+            catch (OperationCanceledException) { /* host grace elapsed — proceed to force teardown */ }
+            catch { }
+        }
+
+        // Always dispose the sessions even if a Cease or drain step was cancelled above — the socket
+        // close is the ultimate signal to the peer and releases FDs/timers/tasks so the process can exit.
         foreach (var session in _sessions.Values)
         {
             session.Dispose();
         }
         _sessions.Clear();
+        _sessionTasks.Clear();
 
         _statusTimer?.Dispose();
         if (_statusTask is not null)
@@ -241,7 +254,8 @@ public sealed class BgpServer : IHostedService, ISessionManager, IDisposable
                 if (!ApplyMd5(_listener, address, key: null))
                     throw new InvalidOperationException(
                         $"TCP-MD5 could not clear the key for peer {peerIp}; the previous key remains configured.");
-                _md5Keys.TryRemove(address, out _);
+                if (_md5Keys.TryRemove(address, out var removedKey))
+                    CryptographicOperations.ZeroMemory(removedKey);
                 return;
             }
 
@@ -258,9 +272,14 @@ public sealed class BgpServer : IHostedService, ISessionManager, IDisposable
 
             var key = TcpMd5.KeyBytes(password);
             if (!ApplyMd5(_listener, address, key))
+            {
+                CryptographicOperations.ZeroMemory(key);
                 throw new InvalidOperationException(
                     $"TCP-MD5 (RFC 2385) could not be armed for peer {peerIp} — the kernel refused the key. " +
                     $"Remove Md5Password for that peer or run on a kernel with TCP-MD5 support.");
+            }
+            if (_md5Keys.TryGetValue(address, out var previousKey))
+                CryptographicOperations.ZeroMemory(previousKey);
             _md5Keys[address] = key;
         }
     }
@@ -271,10 +290,18 @@ public sealed class BgpServer : IHostedService, ISessionManager, IDisposable
         if (Volatile.Read(ref _md5ListenerReady) == 0 || string.IsNullOrEmpty(password)
             || !IPAddress.TryParse(peerIp, out var address))
             return false;
-        lock (_md5Sync)
+        var candidate = TcpMd5.KeyBytes(password);
+        try
         {
-            return _md5Keys.TryGetValue(address, out var armed)
-                && armed.AsSpan().SequenceEqual(TcpMd5.KeyBytes(password));
+            lock (_md5Sync)
+            {
+                return _md5Keys.TryGetValue(address, out var armed)
+                    && CryptographicOperations.FixedTimeEquals(armed, candidate);
+            }
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(candidate);
         }
     }
 
@@ -473,7 +500,20 @@ public sealed class BgpServer : IHostedService, ISessionManager, IDisposable
                 }
 
                 if (sessionRegistered)
-                    _ = RunSessionAsync(key, session, cancellationToken);
+                {
+                    var runTask = RunSessionAsync(key, session, cancellationToken);
+                    _sessionTasks[key] = runTask;
+                    _ = runTask.ContinueWith(
+                        static (t, state) =>
+                        {
+                            var (tasks, k) = ((ConcurrentDictionary<SessionKey, Task>, SessionKey))state!;
+                            ((ICollection<KeyValuePair<SessionKey, Task>>)tasks).Remove(new KeyValuePair<SessionKey, Task>(k, t));
+                        },
+                        (_sessionTasks, key),
+                        CancellationToken.None,
+                        TaskContinuationOptions.ExecuteSynchronously,
+                        TaskScheduler.Default);
+                }
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { break; }
             catch (Exception ex)
@@ -798,5 +838,11 @@ public sealed class BgpServer : IHostedService, ISessionManager, IDisposable
         _statusTimer?.Dispose();  // the abort path never runs StopAsync — don't leak the timer to GC
         foreach (var session in _sessions.Values)
             session.Dispose();
+        lock (_md5Sync)
+        {
+            foreach (var key in _md5Keys.Values)
+                CryptographicOperations.ZeroMemory(key);
+            _md5Keys.Clear();
+        }
     }
 }
