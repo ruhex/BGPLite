@@ -252,6 +252,7 @@ public sealed class PeerStore : IPeerStore
                 .Include(p => p.CustomPrefixes)
                 .Include(p => p.CustomAsns)
                 .Include(p => p.CustomSources.Where(c => c.Active))
+                .Include(p => p.Communities)
                 .AsSplitQuery()
                 .FirstOrDefaultAsync(p => p.Ip == ip && p.Asn == asn, ct);
             await read.CommitAsync(ct);
@@ -268,7 +269,8 @@ public sealed class PeerStore : IPeerStore
             peer.CustomSources
                 .Select(c => new CustomSourceView(c.Name, c.Url, c.Community))
                 .ToList(),
-            peer.MaxPrefix);
+            peer.MaxPrefix,
+            peer.Communities.Select(c => (uint)c.Community).ToHashSet());
     }
 
     /// <summary>
