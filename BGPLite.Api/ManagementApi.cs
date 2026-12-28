@@ -1,3 +1,5 @@
+using System.Buffers;
+using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Collections.Concurrent;
@@ -776,21 +778,16 @@ public sealed class ManagementApi : IHostedService, IDisposable
     {
         using var ms = new MemoryStream();
         var buffer = new byte[8192];
-        var deadline = readTimeout is { } timeout ? DateTime.UtcNow + timeout : (DateTime?)null;
+        var startTimestamp = readTimeout.HasValue ? Stopwatch.GetTimestamp() : 0L;
         while (true)
         {
             int read;
             var readTask = input.ReadAsync(buffer, 0, buffer.Length);
             try
             {
-                if (deadline is { } byThen)
+                if (readTimeout is { } timeout)
                 {
-                    // No client-disconnect token exists on HttpListener streams — the
-                    // deadline is the only bound on a slow-drip body, and it is TOTAL: each read
-                    // gets only the remaining budget, so trickling cannot reset the clock. The
-                    // abandoned read parks on the socket with this call's buffer (bounded by the
-                    // in-flight cap, never reused); the caller unwinds, answers 408, frees its slot.
-                    var remaining = byThen - DateTime.UtcNow;
+                    var remaining = timeout - Stopwatch.GetElapsedTime(startTimestamp);
                     if (remaining <= TimeSpan.Zero)
                         throw new TimeoutException();
                     read = await readTask.WaitAsync(remaining);
@@ -1144,7 +1141,7 @@ public sealed class ManagementApi : IHostedService, IDisposable
                         : ApiResponse.Error(existingPeer is null
                             ? "The peer was created, but TCP-MD5 could not be armed; its stored password was removed."
                             : "The peer configuration was saved, but TCP-MD5 could not be armed; the previous stored password was restored.", 500);
-                    _ = _sessionManager.RefreshPeerAsync(normalizedIp, data.Asn);
+                    SchedulePeerRefresh(normalizedIp, data.Asn);
                     return error;
                 }
             }
@@ -1158,7 +1155,12 @@ public sealed class ManagementApi : IHostedService, IDisposable
         _logger.LogInformation("Created peer {Ip} AS{Asn} ({Id}): {Subs} lists, {Prefixes} custom prefixes, {Asns} custom AS",
             normalizedIp, data.Asn, saved.Id, asnLists.Count, customPrefixes.Count, data.CustomAsns?.Count ?? 0);
 
-        _ = _sessionManager.RefreshPeerAsync(normalizedIp, data.Asn);
+        SchedulePeerRefresh(normalizedIp, data.Asn);
+
+        // On upsert without md5Password, preserve/reflect the stored password's armed state.
+        var effectiveMd5Password = !string.IsNullOrEmpty(data.Md5Password)
+            ? data.Md5Password
+            : (await _store.GetDbPeerByIdAsync(saved.Id))?.Md5Password;
 
         return ApiResponse.Ok(new
         {
@@ -1169,7 +1171,7 @@ public sealed class ManagementApi : IHostedService, IDisposable
             status = PeerStatus(normalizedIp, data.Asn),
             createdAt = saved.CreatedAt,
             maxPrefix = saved.MaxPrefix,
-            tcpMd5 = IsMd5Armed(normalizedIp, data.Md5Password),
+            tcpMd5 = IsMd5Armed(normalizedIp, effectiveMd5Password),
             lists = asnLists,
             customPrefixes = data.CustomPrefixes ?? [],
             customAsns = data.CustomAsns ?? []
@@ -1348,7 +1350,7 @@ public sealed class ManagementApi : IHostedService, IDisposable
     {
         if (peer.Asn.HasValue)
         {
-            _ = _sessionManager.RefreshPeerAsync(peer.Ip, peer.Asn.Value);
+            SchedulePeerRefresh(peer.Ip, peer.Asn.Value);
         }
         else
         {
@@ -1356,6 +1358,19 @@ public sealed class ManagementApi : IHostedService, IDisposable
                 "Peer row {Id} at {Ip} has NULL Asn — refresh skipped (no (Ip, Asn) session match is possible)",
                 SanitizeForLog(peerId), peer.Ip);
         }
+    }
+
+    private void SchedulePeerRefresh(string ip, uint asn)
+    {
+        _ = Task.Run(async () =>
+        {
+            try { await _sessionManager.RefreshPeerAsync(ip, asn); }
+            catch (OperationCanceledException) { }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Background peer refresh failed for {Ip} AS{Asn}", ip, asn);
+            }
+        });
     }
 
     /// <summary>Terminates sessions, deletes the peer, and serializes shared-IP MD5 rearming with other mutations.</summary>
@@ -1803,15 +1818,35 @@ public sealed class ManagementApi : IHostedService, IDisposable
     // accordingly.
     private ApiResponse HandleGetRoutes()
     {
-        var routes = _routeTable.GetAll();
-        var byCommunity = routes
-            .SelectMany(r => r.Communities.Count == 0
-                ? [(community: 0u, route: r)]
-                : r.Communities.Select(c => (community: c, route: r)))
-            .GroupBy(x => x.community)
-            .ToDictionary(g => g.Key == 0 ? "default" : CommunityCodec.Format(g.Key), g => g.Count());
+        var total = 0;
+        var defaultCount = 0;
+        var counts = new Dictionary<uint, int>();
 
-        return ApiResponse.Ok(new { total = routes.Count, byCommunity });
+        foreach (var route in _routeTable.Enumerate())
+        {
+            total++;
+            var comms = route.Communities;
+            if (comms.Count == 0)
+            {
+                defaultCount++;
+            }
+            else
+            {
+                for (var i = 0; i < comms.Count; i++)
+                {
+                    var c = comms[i];
+                    counts[c] = counts.TryGetValue(c, out var existing) ? existing + 1 : 1;
+                }
+            }
+        }
+
+        var byCommunity = new Dictionary<string, int>(counts.Count + (defaultCount > 0 ? 1 : 0), StringComparer.Ordinal);
+        if (defaultCount > 0)
+            byCommunity["default"] = defaultCount;
+        foreach (var (community, count) in counts)
+            byCommunity[CommunityCodec.Format(community)] = count;
+
+        return ApiResponse.Ok(new { total, byCommunity });
     }
 
     #endregion
@@ -1875,17 +1910,8 @@ public sealed class ManagementApi : IHostedService, IDisposable
     /// cannot forge log lines when rendered by a log sink (CodeQL cs/log-forging). Structured logging
     /// (<c>{...}</c> placeholders) is the primary mitigation; this is defense-in-depth on the value.
     /// </summary>
-    internal static string SanitizeForLog(string? value, int maxLength = 200)
-    {
-        if (string.IsNullOrEmpty(value)) return string.Empty;
-        var sb = new StringBuilder(value.Length);
-        foreach (var ch in value)
-        {
-            sb.Append(char.IsControl(ch) ? ' ' : ch);
-            if (sb.Length >= maxLength) { sb.Append('…'); break; }
-        }
-        return sb.ToString();
-    }
+    internal static string SanitizeForLog(string? value, int maxLength = 200) =>
+        Contracts.LogSanitizer.SanitizeForLog(value, maxLength);
 
     /// <summary>Returns a descriptive 400 with both indexes for the first duplicate key, or null when all values are distinct.</summary>
     private static ApiResponse? FindDuplicateError<T>(
@@ -1945,24 +1971,26 @@ public sealed class ManagementApi : IHostedService, IDisposable
                 return null;
             address = address.MapToIPv4();
         }
+        if (address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6 && address.ScopeId != 0)
+            return null;
         if (IsNonPeerAddress(address))
             return null;
         return address.ToString();
     }
 
     /// <summary>
-    /// The unspecified, loopback, multicast and (IPv4) broadcast addresses — unusable as a peer
-    /// identity. internal static for unit tests.
+    /// The unspecified, loopback, multicast, reserved (240/4) and (IPv4) broadcast addresses —
+    /// unusable as a peer identity. internal static for unit tests.
     /// </summary>
     internal static bool IsNonPeerAddress(IPAddress address)
     {
         if (address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
         {
-            var b = address.GetAddressBytes();
+            Span<byte> b = stackalloc byte[4];
+            address.TryWriteBytes(b, out _);
             return b[0] == 0                                                 // 0.0.0.0/8 — unspecified / current-network
                 || b[0] == 127                                               // 127/8 — loopback
-                || (b[0] & 0xF0) == 0xE0                                     // 224/4 — multicast
-                || (b[0] == 255 && b[1] == 255 && b[2] == 255 && b[3] == 255); // broadcast
+                || (b[0] & 0xE0) == 0xE0;                                    // 224/4 multicast + 240/4 reserved (incl. broadcast)
         }
         return IPAddress.IPv6Any.Equals(address)
             || IPAddress.IPv6Loopback.Equals(address)
@@ -2156,11 +2184,10 @@ public sealed class ManagementApi : IHostedService, IDisposable
             {
                 var hop = raw.Trim();
                 if (hop.Length == 0) continue;
-                if (IPAddress.TryParse(hop, out var ip))
-                {
-                    var normalized = Normalize(ip);
-                    if (!IsTrusted(normalized)) return normalized.ToString();
-                }
+                if (!IPAddress.TryParse(hop, out var ip))
+                    break; // stop walking left on unparseable hop so spoofed left entries are never reached
+                var normalized = Normalize(ip);
+                if (!IsTrusted(normalized)) return normalized.ToString();
             }
         }
 
@@ -2210,14 +2237,14 @@ public sealed class ManagementApi : IHostedService, IDisposable
         if (response.Body is string raw && !string.Equals(ctx.Response.ContentType, "application/json", StringComparison.OrdinalIgnoreCase))
         {
             // A plain-string body with a pinned non-JSON content type is written verbatim.
-            await ctx.Response.OutputStream.WriteAsync(Encoding.UTF8.GetBytes(raw));
+            await using var writer = new StreamWriter(ctx.Response.OutputStream, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), bufferSize: 16384, leaveOpen: true);
+            await writer.WriteAsync(raw);
+            await writer.FlushAsync();
         }
         else
         {
-            // Pass the cached JsonSerializerOptions — without it, Serialize falls back to
-            // default per-call options (reflection + no caching), a perf regression on every response.
-            var json = JsonSerializer.Serialize(response.Body, _jsonOpts);
-            await ctx.Response.OutputStream.WriteAsync(Encoding.UTF8.GetBytes(json));
+            // Stream UTF-8 JSON directly to the response body without an intermediate UTF-16 string.
+            await JsonSerializer.SerializeAsync(ctx.Response.OutputStream, response.Body, _jsonOpts);
         }
         ctx.Response.Close();
     }
@@ -2261,13 +2288,12 @@ public sealed class ManagementApi : IHostedService, IDisposable
 
     #endregion
 
-    private bool _disposed;
+    private int _disposed;
 
     /// <summary>Cancels request work and releases listeners, limiters, and mutation gates exactly once.</summary>
     public void Dispose()
     {
-        if (_disposed) return;
-        _disposed = true;
+        if (Interlocked.Exchange(ref _disposed, 1) == 1) return;
 
         // Direct Dispose (embedded use, tests) skips StopAsync — cancel the shutdown
         // token here too so in-flight provider work observes shutdown. Still never disposed:

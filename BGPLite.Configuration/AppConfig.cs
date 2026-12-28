@@ -138,6 +138,16 @@ public sealed class AppConfig
             throw new InvalidOperationException(
                 $"Invalid configuration: ApiPort must be between 1 and 65535 (got {ApiPort}).");
 
+        if (!string.IsNullOrWhiteSpace(ApiListen))
+        {
+            var listen = ApiListen.Trim();
+            var isValidListen = listen is "localhost" or "*" or "+"
+                || (IPAddress.TryParse(listen, out var listenIp) && !listen.StartsWith('[') && listenIp.ScopeId == 0);
+            if (!isValidListen)
+                throw new InvalidOperationException(
+                    $"Invalid configuration: ApiListen must be 'localhost', '+', '*', or an unbracketed IP address (got '{ApiListen}').");
+        }
+
         // MaxRequestBodyBytes is a security boundary (memory-exhaustion DoS cap); reject
         // nonsensical values at startup so a bad YAML cannot break all mutating API requests
         // (<= 0) or weaken the cap to nothing (impractically large). 1 KiB lower bound leaves
@@ -353,6 +363,7 @@ public sealed class AppConfig
             // validate and then match nothing — the exact silent no-match being prevented here.
             if (!Uri.TryCreate(entry, UriKind.Absolute, out var origin)
                 || (origin.Scheme != Uri.UriSchemeHttp && origin.Scheme != Uri.UriSchemeHttps)
+                || !string.IsNullOrEmpty(origin.UserInfo)
                 || !string.Equals(entry, origin.GetLeftPart(UriPartial.Authority), StringComparison.OrdinalIgnoreCase))
             {
                 throw new InvalidOperationException(
@@ -430,7 +441,18 @@ public sealed class AppConfig
                 continue;
 
             var childPath = path.Length == 0 ? property.Name : $"{path}.{property.Name}";
-            if (value is IEnumerable items)
+            if (value is IDictionary dict)
+            {
+                foreach (DictionaryEntry entry in dict)
+                {
+                    if (entry.Value is null)
+                        throw new InvalidOperationException(
+                            $"Invalid configuration: {childPath}['{entry.Key}'] is empty — dictionary values must be non-null.");
+                    if (IsConfigNode(entry.Value))
+                        ValidateListElements(entry.Value, $"{childPath}['{entry.Key}']");
+                }
+            }
+            else if (value is IEnumerable items)
             {
                 var index = 0;
                 foreach (var item in items)
