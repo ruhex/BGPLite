@@ -73,8 +73,8 @@ public sealed class ExactUnionPrefixAggregator : IPrefixAggregator
                     IsIpv4 = isIpv4,
                     PrefixLength = length,
                     NextHop = template.NextHop,
-                    Communities = template.Communities,
-                    LargeCommunities = template.LargeCommunities
+                    Communities = key.Communities,
+                    LargeCommunities = key.LargeCommunities
                 });
             }
         }
@@ -94,40 +94,41 @@ public sealed class ExactUnionPrefixAggregator : IPrefixAggregator
             var length = routes[i].PrefixLength;
             if (!IpPrefix.IsValidLength(length, isIpv4)) continue; // defensive: skip malformed prefixes
             // /0 spans the whole address space: 2^128 itself overflows, so that end is stated
-            // directly rather than computed as start + size - 1.
+            // directly. Subtract 1 BEFORE adding to start so high prefixes (e.g. 8000::/1) never
+            // overflow UInt128 even in checked arithmetic.
             var start = prefix & IpPrefix.Mask(length, isIpv4);
             var end = length == 0
                 ? (isIpv4 ? (UInt128)0xFFFFFFFFu : UInt128.MaxValue)
-                : start + ((UInt128)1 << (isIpv4 ? 32 : 128) - length) - 1;
+                : start + (((UInt128)1 << ((isIpv4 ? 32 : 128) - length)) - 1);
             intervals.Add((start, end));
         }
         if (intervals.Count == 0)
             return [];
 
-        // 2. Sort and merge overlapping/adjacent intervals into a disjoint union.
+        // 2. Sort and merge overlapping/adjacent intervals in-place into a disjoint union.
         intervals.Sort((a, b) => a.Start.CompareTo(b.Start));
-        var merged = new List<(UInt128 Start, UInt128 End)>(intervals.Count) { intervals[0] };
+        var writeIdx = 0;
         for (var i = 1; i < intervals.Count; i++)
         {
             var (start, end) = intervals[i];
-            var last = merged[^1];
+            var last = intervals[writeIdx];
             // Overlap, or directly adjacent — spelled without last.End + 1 because an interval
             // ending at UInt128.MaxValue would wrap the increment to zero.
             var adjacent = last.End != UInt128.MaxValue && start == last.End + 1;
             if (start <= last.End || adjacent)
             {
-                if (end > last.End) merged[^1] = (last.Start, end);
+                if (end > last.End) intervals[writeIdx] = (last.Start, end);
             }
             else
             {
-                merged.Add((start, end));
+                intervals[++writeIdx] = (start, end);
             }
         }
 
         // 3. Emit the minimal exact CIDR cover for each merged interval.
-        var result = new List<(UInt128, byte)>();
-        foreach (var (start, end) in merged)
-            EmitRange(start, end, isIpv4, result);
+        var result = new List<(UInt128, byte)>(writeIdx + 1);
+        for (var i = 0; i <= writeIdx; i++)
+            EmitRange(intervals[i].Start, intervals[i].End, isIpv4, result);
         return result;
     }
 
@@ -175,6 +176,8 @@ public sealed class ExactUnionPrefixAggregator : IPrefixAggregator
         private readonly (uint Global, uint Local1, uint Local2)[] _largeCommunities;
 
         public bool IsIpv4 { get; }
+        public uint[] Communities => _communities;
+        public (uint Global, uint Local1, uint Local2)[] LargeCommunities => _largeCommunities;
 
         private AttributeKey(uint[] communities,
             (uint Global, uint Local1, uint Local2)[] largeCommunities, bool isIpv4)
