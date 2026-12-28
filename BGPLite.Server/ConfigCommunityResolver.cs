@@ -24,6 +24,7 @@ public sealed class ConfigCommunityResolver : ICommunityResolver
     // plain Dictionary on TryGetValue + indexer-set — torn bucket-chain reads can crash or corrupt.
     // ConcurrentDictionary + GetOrAdd makes the cache thread-safe.
     private readonly ConcurrentDictionary<string, uint[]> _parsed = new();
+    private readonly ConcurrentDictionary<string, uint[]> _combinedCache = new(StringComparer.Ordinal);
     private static readonly uint[] Empty = [];
 
     // Static communities for the per-peer custom categories, resolved once in the ctor.
@@ -115,14 +116,22 @@ public sealed class ConfigCommunityResolver : ICommunityResolver
         if (entry.DeprecatedCommunities is not { Count: > 0 } deprecated)
             return ParseOrDefault(entry.Community);
 
-        var combined = new List<uint>(1 + deprecated.Count);
-        foreach (var c in ParseOrDefault(entry.Community))
-            combined.Add(c);
-        foreach (var dep in deprecated)
-            foreach (var c in ParseOrDefault(dep))
-                if (!combined.Contains(c))
-                    combined.Add(c);
-        return combined.Count == 0 ? Empty : [.. combined];
+        // Cache key includes primary + deprecated strings so dynamic catalog updates invalidate cleanly.
+        var cacheKey = $"{entry.Community}|{string.Join(",", deprecated)}";
+        return _combinedCache.GetOrAdd(cacheKey, _ =>
+        {
+            var combined = new List<uint>(1 + deprecated.Count);
+            foreach (var c in ParseOrDefault(entry.Community))
+                combined.Add(c);
+            foreach (var dep in deprecated)
+                foreach (var c in ParseOrDefault(dep))
+                    if (!combined.Contains(c))
+                        combined.Add(c);
+            if (combined.Count == 0)
+                return Empty;
+            combined.Sort();
+            return [.. combined];
+        });
     }
 
     /// <summary>
