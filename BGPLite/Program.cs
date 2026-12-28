@@ -25,7 +25,8 @@ var builder = Host.CreateApplicationBuilder(args);
 // singletons already take IDbContextFactory rather than a scoped DbContext.
 builder.ConfigureContainer(new DefaultServiceProviderFactory(new ServiceProviderOptions
 {
-    ValidateOnBuild = true
+    ValidateOnBuild = true,
+    ValidateScopes = true
 }));
 
 // EF Core logs every SQL statement at Information by default; with no appsettings.json the host
@@ -69,9 +70,6 @@ var sqlitePragmas = new SqlitePragmasInterceptor();
 // emitted SQL directly, which also covers the projection shape the warning cannot see.
 builder.Services.AddDbContextFactory<BgpDbContext>(options =>
     options.UseSqlite($"Data Source={dbPath}").AddInterceptors(sqlitePragmas));
-
-builder.Services.AddDbContext<BgpDbContext>(options =>
-    options.UseSqlite($"Data Source={dbPath}").AddInterceptors(sqlitePragmas), ServiceLifetime.Scoped);
 
 builder.Services.AddSingleton<PeerStore>();
 builder.Services.AddSingleton<IRouteFilter>(sp =>
@@ -212,7 +210,6 @@ builder.Services.AddSingleton<IPrefixSourceProvider>(sp => sp.GetRequiredService
 
 builder.Services.AddSingleton<IPrefixService>(sp =>
 {
-    var ripe = sp.GetRequiredService<RipeStatProvider>();
     var sources = sp.GetRequiredService<IPrefixSourceService>();
     return new PrefixService(
         config,
@@ -320,9 +317,8 @@ var dir = Path.GetDirectoryName(dbPath);
 if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
     Directory.CreateDirectory(dir);
 
-using (var scope = host.Services.CreateScope())
+using (var db = host.Services.GetRequiredService<IDbContextFactory<BgpDbContext>>().CreateDbContext())
 {
-    var db = scope.ServiceProvider.GetRequiredService<BgpDbContext>();
     try
     {
         BgpDbContext.Initialize(db);

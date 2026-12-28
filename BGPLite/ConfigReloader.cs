@@ -32,6 +32,7 @@ public sealed class ConfigReloader : IHostedService, IDisposable
     private Timer? _debounceTimer;
     private int _reloading; // 0 = idle, 1 = a reload is in progress (Interlocked)
     private int _stopped;    // 1 after StopAsync — a queued debounce callback must not start a reload
+    private int _disposed;
     // Gate making {stop-latch, reload admission} atomic relative to each other, plus the drain task
     // StopAsync awaits so an admitted reload finishes before the host disposes ManagementApi.
     private readonly object _gate = new();
@@ -190,6 +191,9 @@ public sealed class ConfigReloader : IHostedService, IDisposable
 
     public void Dispose()
     {
+        if (Interlocked.Exchange(ref _disposed, 1) == 1)
+            return;
+
         if (_watcher is not null)
         {
             _watcher.Changed -= OnFileChanged;

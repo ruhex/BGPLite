@@ -42,6 +42,7 @@ internal sealed class PrefixAutoRefreshService : IHostedService, IDisposable
     private readonly Dictionary<string, DateTimeOffset> _nextCheck = new();
     private PeriodicTimer? _timer;
     private Task? _loopTask;
+    private int _disposed;
 
     public PrefixAutoRefreshService(
         IPrefixSourceService prefixSources,
@@ -85,7 +86,7 @@ internal sealed class PrefixAutoRefreshService : IHostedService, IDisposable
         // sources are gated by their own per-source nextCheck (noEtagSeconds) and skipped on most ticks.
         var tickSeconds = Math.Min(intervalSeconds, noEtagSeconds);
         _timer = new PeriodicTimer(TimeSpan.FromSeconds(tickSeconds), _timeProvider);
-        _loopTask = Task.Run(() => LoopAsync(_cts.Token), cancellationToken);
+        _loopTask = Task.Run(() => LoopAsync(_cts.Token), CancellationToken.None);
         _logger.LogInformation(
             "Auto-refresh: enabled, tick every {Tick}s (etag interval {Etag}s, no-etag interval {NoEtag}s)",
             tickSeconds, intervalSeconds, noEtagSeconds);
@@ -154,9 +155,10 @@ internal sealed class PrefixAutoRefreshService : IHostedService, IDisposable
     {
         var changed = new HashSet<string>();
         var now = _timeProvider.GetUtcNow();
-        var etagInterval = TimeSpan.FromSeconds(Math.Max(AppConfig.MinAutoRefreshIntervalSeconds, _config.IntervalSeconds));
+        var etagSeconds = Math.Max(AppConfig.MinAutoRefreshIntervalSeconds, _config.IntervalSeconds);
+        var etagInterval = TimeSpan.FromSeconds(etagSeconds);
         var noEtagInterval = _config.NoEtagIntervalSeconds > 0
-            ? TimeSpan.FromSeconds(Math.Max(_config.IntervalSeconds, _config.NoEtagIntervalSeconds))
+            ? TimeSpan.FromSeconds(Math.Max(etagSeconds, _config.NoEtagIntervalSeconds))
             : etagInterval;
         var maxJitter = _config.MaxJitterMs > 0
             ? TimeSpan.FromMilliseconds(Math.Min(_config.MaxJitterMs, AppConfig.MaxAutoRefreshJitterMs))
@@ -180,6 +182,13 @@ internal sealed class PrefixAutoRefreshService : IHostedService, IDisposable
         var sourceNames = liveSources.Count > 0
             ? liveSources.Select(s => s.Name).ToList()
             : _staticSourceNames;
+
+        if (_nextCheck.Count > sourceNames.Count)
+        {
+            var activeSet = new HashSet<string>(sourceNames, StringComparer.Ordinal);
+            foreach (var staleKey in _nextCheck.Keys.Where(k => !activeSet.Contains(k)).ToList())
+                _nextCheck.Remove(staleKey);
+        }
 
         var polledInThisCycle = 0;
         foreach (var name in sourceNames)
@@ -230,6 +239,9 @@ internal sealed class PrefixAutoRefreshService : IHostedService, IDisposable
 
     public void Dispose()
     {
+        if (Interlocked.Exchange(ref _disposed, 1) == 1)
+            return;
+
         _cts.Cancel();
         _cts.Dispose();
         _timer?.Dispose();
