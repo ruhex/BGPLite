@@ -159,4 +159,29 @@ public class AuditRegressionTests
         var ex = Assert.Throws<InvalidOperationException>(() => cfg.Validate());
         Assert.Contains("Headers", ex.Message);
     }
+
+    [Fact]
+    public void PrefixCatalogLoader_DropsCatalogHeaders_WhenAllowHeadersIsFalse()
+    {
+        var loader = new PrefixCatalogLoader(null!, NullLogger<PrefixCatalogLoader>.Instance);
+        var catalog = new PrefixCatalogConfig
+        {
+            Name = "test-cat",
+            Url = "https://origin-a.example/catalog.json",
+            Headers = new Dictionary<string, string> { ["Authorization"] = "Bearer secret" }
+        };
+        var doc = new PrefixCatalogLoader.CatalogManifest
+        {
+            SchemaVersion = 1,
+            Lists = [new PrefixCatalogLoader.CatalogEntry { Id = "svc", Name = "Svc", Path = "lists/svc.txt" }]
+        };
+
+        var sameOriginSources = loader.ProjectEntries(
+            doc, catalog, new Uri("https://origin-a.example/catalog.json"), 65001, "test-cat", allowHeaders: true);
+        var crossOriginSources = loader.ProjectEntries(
+            doc, catalog, new Uri("https://origin-b.example/catalog.json"), 65001, "test-cat", allowHeaders: false);
+
+        Assert.NotNull(Assert.Single(sameOriginSources).Headers);
+        Assert.Null(Assert.Single(crossOriginSources).Headers);
+    }
 }

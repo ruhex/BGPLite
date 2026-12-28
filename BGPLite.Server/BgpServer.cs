@@ -435,8 +435,11 @@ public sealed class BgpServer : IHostedService, ISessionManager, IDisposable
                 // for the known peer so enforcement does not depend on inheritance semantics.
                 // The lookup keys on the normalized address (the table is keyed by the configured
                 // form); ApplyMd5 re-maps to the socket's wire form itself.
-                if (_md5Keys.TryGetValue(address, out var md5Key))
-                    ApplyMd5(socket, remoteEndpoint.Address, md5Key);
+                lock (_md5Sync)
+                {
+                    if (_md5Keys.TryGetValue(address, out var md5Key))
+                        ApplyMd5(socket, remoteEndpoint.Address, md5Key);
+                }
 
                 var session = _sessionFactory.Create(new SocketBgpConnection(socket), peerConfig);
                 // Ownership transfers HERE: from this point the socket's disposal path is

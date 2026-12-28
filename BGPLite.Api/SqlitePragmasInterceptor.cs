@@ -37,8 +37,11 @@ public sealed class SqlitePragmasInterceptor : DbConnectionInterceptor
         Execute(sqlite, $"PRAGMA busy_timeout={BusyTimeoutMs};");
         Execute(sqlite, "PRAGMA synchronous=NORMAL;");
         var key = sqlite.DataSource;
-        if (!string.IsNullOrEmpty(key) && _walInitialized.TryAdd(key, 0))
+        if (!string.IsNullOrEmpty(key) && !_walInitialized.ContainsKey(key))
+        {
             Execute(sqlite, "PRAGMA journal_mode=WAL;");
+            _walInitialized.TryAdd(key, 0);
+        }
     }
 
     private async Task ApplyPragmasAsync(DbConnection connection, CancellationToken cancellationToken)
@@ -47,8 +50,11 @@ public sealed class SqlitePragmasInterceptor : DbConnectionInterceptor
         await ExecuteAsync(sqlite, $"PRAGMA busy_timeout={BusyTimeoutMs};", cancellationToken);
         await ExecuteAsync(sqlite, "PRAGMA synchronous=NORMAL;", cancellationToken);
         var key = sqlite.DataSource;
-        if (!string.IsNullOrEmpty(key) && _walInitialized.TryAdd(key, 0))
+        if (!string.IsNullOrEmpty(key) && !_walInitialized.ContainsKey(key))
+        {
             await ExecuteAsync(sqlite, "PRAGMA journal_mode=WAL;", cancellationToken);
+            _walInitialized.TryAdd(key, 0);
+        }
     }
 
     private static void Execute(SqliteConnection sqlite, string pragma)
